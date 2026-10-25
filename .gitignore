@@ -1,0 +1,21 @@
+# ============================================================================
+# STRATUM-CORE - Organization Island Infrastructure
+# Repository: stratum-org
+# Isolation by design, not by discipline.
+# ============================================================================
+
+# Environment variables and sensitive secrets
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+
+# Persistent runtime data and logs
+logs/
+*.log
+
+# Operating System files
+.DS_Store
+Thumbs.db
