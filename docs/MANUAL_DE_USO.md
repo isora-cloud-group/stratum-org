@@ -181,7 +181,7 @@ Para exponer una aplicación (ej. una app web en el puerto interno 8080) hacia e
 
 ### Método A: Usando `stratum-cli` (Recomendado y Atómico)
 ```bash
-stratum route add acme web-app app-backend:8080 --domain app.acme.isora.com.co
+stratum route add acme web-app app-backend:8080 --domain app.acme.example.com
 ```
 
 ### Método B: Declaración Manual en `nginx/conf.d/app.conf`
@@ -190,7 +190,7 @@ Cree el archivo `nginx/conf.d/app.conf`:
 ```nginx
 server {
     listen 80;
-    server_name app.acme.isora.com.co;
+    server_name app.acme.example.com;
 
     location / {
         proxy_pass http://app-backend:8080;
