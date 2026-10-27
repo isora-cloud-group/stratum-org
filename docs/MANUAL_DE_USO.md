@@ -107,34 +107,40 @@ cp .env.example .env
 nano .env
 ```
 
-### Tabla de Variables Requeridas
+### Tabla de Variables Requeridas y Perfiles Operativos
 
 | Variable | Tipo | Ejemplo | Descripción |
 | :--- | :--- | :--- | :--- |
-| `ORGANIZATION_NAME` | Cadena (minúsculas, a-z0-9) | `acme` | Identificador único de la organización en minúsculas sin espacios. |
-| `ORGANIZATION_SUBNET`| CIDR IPv4 | `172.28.10.0/24` | Rango IP para la red interna aislada. Debe ser única por inquilino. |
-| `REDIS_PASSWORD` | Secreto Alfanumérico | *(Generar)* | Clave de autenticación para el Redis soberano del inquilino. |
-| `NGINX_CLIENT_MAX_BODY_SIZE` | Tamaño de payload | `64M` | Límite de carga de archivos en el router de frontera. |
+| `TENANT_ORG` | Cadena (minúsculas, a-z0-9) | `acme` | Identificador único de la organización en minúsculas sin espacios. |
+| `COMPOSE_PROFILES` | Perfiles separados por coma | `cache` | Activa componentes modulares: `cache`, `tunnel`, `relational`, `document`, `dedicated-db`, `all`. |
+| `REDIS_PASSWORD` | Secreto Alfanumérico | *(Generar)* | Clave de autenticación para el Redis soberano del inquilino (perfil `cache`). |
+| `CF_TUNNEL_TOKEN` | Token secreto | *(Opcional)* | Token de Cloudflare Zero Trust si la organización trae su propio túnel (perfil `tunnel`). |
+| `POSTGRES_PASSWORD` | Secreto Alfanumérico | *(Opcional)* | Contraseña de PostgreSQL dedicado si la organización no comparte el Core (perfil `relational`). |
+| `MONGO_ROOT_PASSWORD`| Secreto Alfanumérico | *(Opcional)* | Contraseña de MongoDB dedicado si la organización no comparte el Core (perfil `document`). |
 
 > [!TIP]
-> Para generar contraseñas seguras y de alta entropía, utilice:
-> ```bash
-> stratum secret --entropy 48
-> # O mediante OpenSSL:
-> openssl rand -base64 36 | tr -dc 'a-zA-Z0-9' | head -c 32
-> ```
+> **Modos de Despliegue según Necesidad de la Organización:**
+> * **Estándar con Caché Compartida (Recomendado):** `COMPOSE_PROFILES=cache`  
+>   Levanta el enrutador Nginx y un Redis soberano único para todas las apps de esta organización.
+> * **Ligero (Sin Caché local):** `COMPOSE_PROFILES=` (vacío)  
+>   Levanta solo el router perimetral. Todas las cargas consumen persistencia compartida en el Core.
+> * **Soberanía Estricta (Aislamiento Total de Datos):** `COMPOSE_PROFILES=cache,dedicated-db`  
+>   Levanta Redis + PostgreSQL dedicado + MongoDB dedicado en la red interna de la organización.
 
 ---
 
 ## 5. Paso 2: Despliegue y Puesta en Marcha
 
-Una vez configurado el archivo `.env`, inicie los contenedores de la isla:
+Una vez configurado el archivo `.env`, inicie los contenedores de la isla según los perfiles seleccionados:
 
 ```bash
 # Validar la sintaxis de docker-compose sin iniciar
 docker compose config
 
-# Levantar los servicios en segundo plano
+# Levantar los servicios en segundo plano con el perfil de caché (recomendado)
+docker compose --profile cache up -d
+
+# O si definió COMPOSE_PROFILES=cache en su .env:
 docker compose up -d
 ```
 
