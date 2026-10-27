@@ -7,13 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.0.0] - 2026-10-24
+## [1.1.0] - 2026-10-24
 
 ### Added
 - Dual-homed Layer 7 Boundary Router configuration (`stratum-org-<org>-nginx`) bridging DMZ and tenant internal networks.
 - Declarative route loading via `nginx/conf.d/*.conf` supporting dynamic reload with zero downtime.
 - Outbound Cloudflare Zero Trust Tunnel orchestrator configuration.
-- FSL-1.1-Apache-2.0 licensing.
+- Apache-2.0 licensing.
 
 ### Security
 - Enforced `read_only: true` on container root filesystems.

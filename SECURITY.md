@@ -3,7 +3,7 @@
 **Repository:** `stratum-org`  
 **Security Operations:** security@isora.com.co  
 **General Contact:** contact@isora.com.co  
-**Revision:** 1.0.0  
+**Revision:** 1.1.0  
 **Status:** Production  
 
 ---
@@ -14,7 +14,7 @@ Security updates are provided for the following active revisions:
 
 | Component | Supported Revision | Status |
 |---|---|---|
-| `organization-island` | 1.0.x | :white_check_mark: Active / Supported |
+| `organization-island` | 1.1.x | :white_check_mark: Active / Supported |
 | Platform Baseline | 1.x / 2.x | :white_check_mark: Supported |
 
 ---

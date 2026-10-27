@@ -1,0 +1,11 @@
+# .cursorrules — Stratum-Org Rules for AI and IDE
+
+# 1. Architectural Guardrails
+- Workloads and Redis must NEVER be connected to `stratum_dmz`.
+- Only the frontier Nginx router is dual-homed.
+- Never publish host ports (`ports:` is forbidden).
+- Enforce `internal: true` on `stratum_${ORGANIZATION_NAME}_internal`.
+
+# 2. Metadata & Licensing
+- License: Apache License, Version 2.0 (Apache-2.0).
+- Author: Sandra Gabriela Puerto Torres / Isora Cloud Group.

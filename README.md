@@ -4,16 +4,18 @@
 >  
 > Marco de infraestructura como código que delimita a cada organización en una red interna dedicada, con su propio enrutamiento de capa 7 dentro del ecosistema **Stratum Sovereign Multi-Tenant Architecture**.  
 > *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento de red por organización y un plano de control administrativo en línea de comandos. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
+>
+> 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
 
-[![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Org%20v1.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
+[![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Org%20v1.1-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#1-overview)
 [![Author](https://img.shields.io/badge/Author-Sandra%20Puerto%20%7C%20Isora-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://stratum.isora.com.co)
 [![Boundary](https://img.shields.io/badge/Boundary-Layer%207%20Nginx%20Client-0284c7?style=for-the-badge&logo=nginx&logoColor=white)](nginx/nginx.conf)
 [![Security](https://img.shields.io/badge/Security-Dual--Homed%20%7C%20No--Host--Ports-emerald?style=for-the-badge)](SECURITY.md)
-[![License](https://img.shields.io/badge/License-FSL--1.1--Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 **Repository:** `stratum-org`  
 **Component:** `organization-island`  
-**Revision:** 1.0.0  
+**Revision:** 1.1.0  
 **Status:** Production  
 
 ---
@@ -236,7 +238,8 @@ stratum route remove <tenant_slug> overleaf
 
 **Stratum Organization Island Tier** was designed, architected, and documented by **Sandra Gabriela Puerto Torres** and is the intellectual property of the author and all her associated brands (including **Isora Cloud Group**).
 
-* **Architecture & Infrastructure:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Engineering & Synthesis:** AI-Augmented Engineering (Google Gemini, DeepSeek, Claude)
 * **Approach:** *Systems must be financially viable, structurally isolated, and resilient to operational turbulence without requiring oversized cloud budgets.*
 * **Websites:** [https://stratum.isora.com.co](https://stratum.isora.com.co) · [https://sandrapuerto.com](https://sandrapuerto.com)
 * **General Inquiries:** [contact@isora.com.co](mailto:contact@isora.com.co)
@@ -252,10 +255,10 @@ stratum route remove <tenant_slug> overleaf
 | Repository | `stratum-org` |
 | Component | `organization-island` |
 | Titular / Architect | Sandra Gabriela Puerto Torres / Isora Cloud Group |
-| Revision | 1.0.0 |
+| Revision | 1.1.0 |
 | Status | Production |
 | Classification | Public Architecture Specification |
-| License | FSL-1.1-Apache-2.0 |
+| License | Apache-2.0 |
 
 ---
 
