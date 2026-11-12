@@ -32,7 +32,7 @@ In the Stratum Architectural Pattern, **Workloads (like web applications, APIs, 
 | Service | Lifecycle | Role | Image | Wire Protocol / Port |
 |---|---|---|---|---|
 | `cloudflared` | Daemon (Optional) | Sovereign Tenant Cloudflare Tunnel | `cloudflare/cloudflared:latest` | Outbound QUIC/WebSocket (Delivers to NPM) |
-| `nginx-org-boundary` | Daemon | Organization Boundary Client (L7 Ingress Proxy) | `nginx:alpine` | HTTP :80 (Bridging DMZ and Org Internal) |
+| `nginx-org-boundary` | Daemon | Organization Boundary Client (L7 Ingress Proxy) | `nginx:latest` | HTTP :80 (Bridging DMZ and Org Internal) |
 
 ---
 
@@ -132,7 +132,7 @@ Before deploying the Organization Island boundary proxy, the following platform 
 | `COMPOSE_PROFILES` | No | *(Empty)* | Set to `tunnel` to automatically run cloudflared when token is provided |
 | `TENANT_NETWORK` | No | `stratum_${TENANT_ORG}_internal` | Internal bridge network name owned by this island |
 | `STRATUM_DMZ_NETWORK` | No | `stratum_dmz` | Shared DMZ network provisioned by `stratum-core/dmz` |
-| `NGINX_IMAGE` | No | `nginx:alpine` | Alpine image for the boundary proxy |
+| `NGINX_IMAGE` | No | `nginx:latest` | Official Nginx image for the boundary proxy |
 | `TZ` | No | `America/Bogota` | System timezone for logs |
 
 ### 5.2 Deployment Procedure
@@ -230,7 +230,7 @@ stratum route remove <tenant_slug> overleaf
 |---|---|---|
 | `network stratum_dmz declared as external, but could not be found` | `stratum-core/dmz` is not running | Deploy `stratum-core/dmz` first |
 | Boundary proxy returns `502 Bad Gateway` on workload requests | Workload container not started or wrong hostname | Ensure workload is attached to `stratum_${TENANT_ORG}_internal` and running |
-| Nginx fails on startup | Syntax error in `nginx/nginx.conf` | Test configuration: `docker run --rm -v $(pwd)/nginx/nginx.conf:/etc/nginx/nginx.conf:ro nginx:alpine nginx -t` |
+| Nginx fails on startup | Syntax error in `nginx/nginx.conf` | Test configuration: `docker run --rm -v $(pwd)/nginx/nginx.conf:/etc/nginx/nginx.conf:ro nginx:latest nginx -t` |
 
 ---
 

@@ -74,7 +74,7 @@ docker compose version
 docker network inspect stratum_dmz >/dev/null 2>&1 && echo "✅ Red stratum_dmz activa" || echo "❌ Falta iniciar stratum-core/dmz"
 
 # 3. Comprobar que el gateway perimetral esté en ejecución
-docker ps --filter "name=stratum-core-gateway" --format "{{.Names}}: {{.Status}}"
+docker ps --filter "name=stratum-gateway-npm" --format "{{.Names}}: {{.Status}}"
 ```
 
 ---
