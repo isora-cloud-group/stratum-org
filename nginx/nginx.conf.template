@@ -1,34 +1,41 @@
 # ============================================================================
-# STRATUM-CORE - Organization Boundary Client Configuration
+# STRATUM-CORE — Organization Boundary Client Configuration Template
 # Repository: stratum-org
 # Isolation by design, not by discipline.
 # ============================================================================
 #
 # Component ......... organization-boundary-client
-# Function .......... Layer 7 Reverse Proxy & Ingress Demultiplexer terminating
-#                     traffic from stratum_dmz and routing to internal tenant
-#                     workloads on stratum_${TENANT_ORG}_internal.
-# Artifact .......... nginx.conf
-# Revision .......... 1.1.0
+# Function .......... Layer 7 Reverse Proxy & Layer 4 DB Egress Demultiplexer
+#                     accepting HTTP strictly from `org_ingress`
+#                     (${TENANT_INGRESS_SUBNET}), routing to internal tenant
+#                     workloads on `stratum_${TENANT_ORG}_internal`, and
+#                     forwarding L4 DB streams to `stratum-database-core` over
+#                     `stratum_dmz`.
+# Artifact .......... nginx.conf.template (rendered via envsubst to /tmp/nginx.conf)
+# Revision .......... 3.0.0
 # Status ............ Production
 #
 # ----------------------------------------------------------------------------
-# 1. ZERO-TRUST ARCHITECTURAL INVARIANTS
+# 1. ZERO-TRUST ARCHITECTURAL INVARIANTS (CON-01)
 # ----------------------------------------------------------------------------
-# - Dual-Homed Boundary:
-#     * Interface 1: Connected to `stratum_dmz` (Receives traffic from NPM / Tunnels).
-#     * Interface 2: Connected to `stratum_${TENANT_ORG}_internal` (Routes to workloads).
-# - Zero Host Exposure:
-#     * Publishes 0 ports to the physical host. Reached only through Docker networks.
+# - Tri-Zone Unidirectional Boundary:
+#     * Interface 1 (`org_ingress`, internal:true): Receives HTTP from this org's
+#       sovereign `cloudflared` (`allow ${TENANT_INGRESS_SUBNET}; deny all;`).
+#     * Interface 2 (`org_internal`, internal:true): Dispatches HTTP to org
+#       workloads and accepts L4 DB connections (:5432, :27017) from workloads.
+#     * Interface 3 (`stratum_dmz`, internal:true): L4 egress ONLY toward
+#       `stratum-database-core`. HTTP :80 and L4 :5432/:27017 deny `${STRATUM_DMZ_SUBNET}`.
+# - Zero Public Ports:
+#     * Publishes 0 ports to the physical host. Reached only via Docker networks.
 # - Dynamic Service Discovery:
-#     * Utilizes Docker Embedded DNS (`127.0.0.11`) with short TTL (10s) to dynamically
-#       resolve container IP addresses without requiring Nginx reloads on container updates.
+#     * Utilizes Docker Embedded DNS (`127.0.0.11`) with short TTL (10s) to
+#       resolve container IPs without requiring Nginx reloads on updates.
 # ============================================================================
 
 user nginx;
 worker_processes auto;
 worker_rlimit_nofile 65535;
-pid /tmp/nginx.pid;
+pid /var/run/nginx.pid;
 
 error_log /var/log/nginx/error.log warn;
 
@@ -42,20 +49,27 @@ http {
     include       /etc/nginx/mime.types;
     default_type  application/octet-stream;
 
+    # Unidirectional Ingress Barrier (CON-01):
+    # Only the organization's sovereign ingress anteroom (`org_ingress`) may
+    # reach HTTP :80 (including modular vhosts in /etc/nginx/conf.d/*.conf).
+    # Probes from `stratum_dmz` or `org_internal` are rejected with 403 Forbidden.
+    allow ${TENANT_INGRESS_SUBNET};
+    deny all;
+
     # Performance Optimizations
     sendfile        on;
-    tcp_nopush     on;
-    tcp_nodelay    on;
-    keepalive_timeout  65;
+    tcp_nopush      on;
+    tcp_nodelay     on;
+    keepalive_timeout 65;
     types_hash_max_size 2048;
     server_tokens off;
 
     # Global Security Headers
     add_header X-Content-Type-Options "nosniff" always;
-    add_header X-XSS-Protection "1; mode=block" always;
+    add_header X-XSS-Protection "0" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
-    # Buffer & Upload Governance (Allows LaTeX project & asset uploads up to 100M)
+    # Buffer & Upload Governance (Allows LaTeX project & asset uploads up to 250M)
     client_max_body_size 250M;
     client_body_buffer_size 128k;
     client_header_buffer_size 4k;
@@ -85,7 +99,7 @@ http {
         '' close;
     }
 
-    # Forwarded Protocol Mapping (Preserves upstream HTTPS offloading from Cloudflare / NPM)
+    # Forwarded Protocol Mapping (Preserves upstream HTTPS offloading from Cloudflare)
     map $http_x_forwarded_proto $forwarded_proto {
         default $http_x_forwarded_proto;
         ''      $scheme;
@@ -96,14 +110,29 @@ http {
     resolver_timeout 5s;
 
     # ------------------------------------------------------------------------
-    # Default Fallback Server (Catch-All & Healthcheck)
+    # Default Fallback Server (Catch-All & Local Healthcheck)
     # ------------------------------------------------------------------------
     server {
         listen 80 default_server;
         server_name _;
 
-        # Liveness & Readiness Probe
+        # Enforce tenant ingress subnet explicitly on the catch-all server
+        allow ${TENANT_INGRESS_SUBNET};
+        deny all;
+
+        # Local Liveness & Readiness Probe (Container loopback only)
+        # Note: `try_files` runs in precontent phase AFTER `allow`/`deny` (access phase),
+        # whereas `return` in location runs in rewrite phase BEFORE `allow`/`deny`.
         location = /healthz {
+            allow 127.0.0.1;
+            deny all;
+            access_log off;
+            try_files /_stratum_healthz @healthz_ok;
+        }
+
+        location @healthz_ok {
+            allow 127.0.0.1;
+            deny all;
             access_log off;
             add_header Content-Type text/plain;
             return 200 "stratum-org-boundary-healthy\n";
@@ -111,6 +140,11 @@ http {
 
         # Unmapped Domain / Default Fallback
         location / {
+            access_log off;
+            try_files /_stratum_404 @not_found;
+        }
+
+        location @not_found {
             access_log off;
             default_type application/json;
             return 404 '{"status":"error","code":404,"message":"Stratum Organization Boundary: No consumer workload routed for this host"}\n';
@@ -125,10 +159,16 @@ http {
 
 # ----------------------------------------------------------------------------
 # Sovereign Organization Egress Boundary (Layer 4 TCP Stream Forwarder)
-# Mediates internal workload persistence traffic across the boundary to stratum-database-nginx in DMZ
+# Mediates internal workload persistence traffic across the boundary to
+# `stratum-database-core` in `stratum_dmz`.
+# Blocks inbound L4 access from `stratum_dmz` and `org_ingress` (`ngx_stream_access_module`).
 # ----------------------------------------------------------------------------
 stream {
     resolver 127.0.0.11 valid=10s ipv6=off;
+
+    deny ${STRATUM_DMZ_SUBNET};
+    deny ${TENANT_INGRESS_SUBNET};
+    allow all;
 
     # 1. MongoDB Document Persistence Egress Forwarder
     server {
