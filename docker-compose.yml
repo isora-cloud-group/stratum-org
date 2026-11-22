@@ -70,7 +70,7 @@ services:
 
     environment:
       TZ: ${TZ:-America/Bogota}
-      TUNNEL_TOKEN: "${CF_TUNNEL_TOKEN:?CF_TUNNEL_TOKEN must be set in .env when tunnel profile is active}"
+      TUNNEL_TOKEN: "${CF_TUNNEL_TOKEN:-}"
       NO_AUTOUPDATE: "true"
 
     tmpfs:
@@ -218,12 +218,16 @@ services:
 
     environment:
       TZ: ${TZ:-America/Bogota}
-      VALKEY_PASSWORD: "${VALKEY_PASSWORD:?VALKEY_PASSWORD must be set in .env}"
+      VALKEY_PASSWORD: "${VALKEY_PASSWORD:-}"
 
     entrypoint:
       - /bin/sh
       - -c
       - |
+        if [ -z "$$VALKEY_PASSWORD" ]; then
+          echo "ERROR: VALKEY_PASSWORD must be set in .env for Valkey" >&2
+          exit 1
+        fi
         umask 077
         printf 'user default on >%s ~* &* +@all -acl -config -module -debug -shutdown -save -bgsave -bgrewriteaof -replicaof -slaveof\n' "$$VALKEY_PASSWORD" > /tmp/users.acl
         chmod 600 /tmp/users.acl
@@ -297,7 +301,7 @@ services:
       TZ: ${TZ:-America/Bogota}
       POSTGRES_DB: "${POSTGRES_DB:-${TENANT_ORG}_main}"
       POSTGRES_USER: "${POSTGRES_USER:-stratum_admin}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
       PGDATA: "/var/lib/postgresql/data/pgdata"
 
@@ -378,12 +382,16 @@ services:
       TZ: ${TZ:-America/Bogota}
       GLIBC_TUNABLES: "glibc.pthread.rseq=1"
       MONGO_INITDB_ROOT_USERNAME: "${MONGO_ROOT_USERNAME:-${MONGO_ROOT_USER:-stratum_admin}}"
-      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}"
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:-}"
 
     entrypoint:
       - "bash"
       - "-c"
       - |
+        if [ -z "$$MONGO_INITDB_ROOT_PASSWORD" ]; then
+          echo "ERROR: MONGO_ROOT_PASSWORD must be set in .env for dedicated MongoDB" >&2
+          exit 1
+        fi
         if [ ! -f /data/configdb/mongo-keyfile ]; then
           openssl rand -base64 756 > /data/configdb/mongo-keyfile
         fi
