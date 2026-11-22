@@ -1,35 +1,42 @@
 # ============================================================================
-# STRATUM-CORE - Organization Island Infrastructure
+# STRATUM-CORE — Organization Island Infrastructure
 # Repository: stratum-org
 # Isolation by design, not by discipline.
 # ============================================================================
 #
 # Component ......... organization-island
-# Function .......... Sovereign tenant island provisioning the internal network
-#                     boundary (stratum_${TENANT_ORG}_internal) and hosting the
-#                     Layer 7 Organization Boundary Client proxying traffic
-#                     from stratum_dmz to internal consumer workloads.
+# Function .......... Sovereign tenant island provisioning:
+#                     1) org_ingress  (stratum_${TENANT_ORG}_ingress, internal: true)
+#                     2) org_internal (stratum_${TENANT_ORG}_internal, internal: true)
+#                     hosting the Layer 7/4 Organization Boundary Client,
+#                     sovereign Cloudflare Tunnel, Valkey 8.1 ACL cache, and
+#                     optional dedicated PostgreSQL / MongoDB engines.
 # Artifact .......... docker-compose.yml
-# Revision .......... 2.0.0
+# Revision .......... 3.0.0
 # Status ............ Production
 #
 # ----------------------------------------------------------------------------
 # 1. ARCHITECTURAL CONTRACT & DELEGATION OF RESPONSIBILITIES
 # ----------------------------------------------------------------------------
-# - Network Ownership:
-#     * This component OWNS and PROVISIONS `stratum_${TENANT_ORG}_internal` (`internal: true`).
-#     * Consumer workloads (e.g., Overleaf, Laravel, APIs) attach to this network as `external: true`.
-# - Boundary Client Pattern:
-#     * `nginx-org-boundary` is the dual-homed bridge between `stratum_dmz`
-#       and `stratum_${TENANT_ORG}_internal`.
-#     * Modular virtual host routes are mapped declaratively in `nginx/conf.d/*.conf`.
-#     * Zero host ports exposed. All ingress arrives via Cloudflare Tunnel / NPM.
-# - Autonomous Sovereign Tunnel:
-#     * If the tenant brings its own Cloudflare Zero Trust token, `cloudflared`
-#       boots inside this island and connects to `stratum_gateway_internal`
-#       to deliver traffic to NPM with ZERO restarts of the platform core.
-# - Tenant Agnosticism:
-#     * Fully parameterized by `${TENANT_ORG}`.
+# - Explicit Scenario Profiles (Zero Unprofiled Services):
+#     * Docker Compose profiles are additive; every service declares an
+#       explicit `profiles:` list (`multi-org`, `cache`, `tunnel`,
+#       `relational`, `document`, `dedicated-db`). Legacy `all` is removed.
+# - Sovereign Ingress Anteroom (`org_ingress` / Decisión B):
+#     * `cloudflared` (profile `tunnel`) bridges `stratum_egress` (NAT,
+#       enable_icc=false, DOCKER-USER filtered) and `org_ingress` (internal:true).
+#     * No shared NPM in multi-org; `nginx-org-boundary` accepts HTTP solely
+#       from `${TENANT_INGRESS_SUBNET}` (`allow ${TENANT_INGRESS_SUBNET}; deny all;`).
+# - Network Ownership & Isolation via Linux Namespaces:
+#     * This component OWNS and PROVISIONS `stratum_${TENANT_ORG}_ingress` and
+#       `stratum_${TENANT_ORG}_internal` (`internal: true`, `enable_ipv6: false`).
+#     * Consumer workloads attach to `stratum_${TENANT_ORG}_internal` as `external: true`.
+# - Zero Public Ports:
+#     * Publishes zero ports to physical host interfaces (`0.0.0.0` / `::`).
+# - Sovereign Cache (Valkey 8.1 / BSD-3-Clause, ADR-0005):
+#     * Executes as unprivileged `valkey` (UID 999 / GID 1000) with `--aclfile`
+#       (`/tmp/users.acl`, mode 600), disabling `CONFIG`, `MODULE`, `DEBUG`,
+#       `SHUTDOWN`, `ACL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`.
 #
 # ============================================================================
 
@@ -47,62 +54,90 @@ name: stratum-org-${TENANT_ORG:?TENANT_ORG must be set in .env}
 services:
 
   # --------------------------------------------------------------------------
-  # 1. Organization Inbound Edge Tunnel (Optional - Sovereign Tenant Ingress)
-  # Activated automatically when COMPOSE_PROFILES=tunnel or --profile tunnel is used.
-  # Attaches to stratum_gateway_internal to deliver traffic to NPM.
+  # 1. Organization Inbound Edge Tunnel (Optional — Sovereign Tenant Ingress)
+  # Activated declaratively via COMPOSE_PROFILES=tunnel or `--profile tunnel`.
+  # Bridges `egress` (stratum_egress) and `org_ingress` (internal: true).
+  # Never joins `stratum_dmz`, `org_internal`, or legacy `gateway_internal`.
   # --------------------------------------------------------------------------
   cloudflared:
     <<: *defaults
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared}:${CLOUDFLARED_VERSION:-2026.2.0}
     container_name: stratum-tunnel-${TENANT_ORG:?TENANT_ORG must be set in .env}
-    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN:-}
+    command: ["tunnel", "run"]
     init: true
-    user: "65534:65534"
+    user: "65532:65532"
     read_only: true
+
+    environment:
+      TZ: ${TZ:-America/Bogota}
+      TUNNEL_TOKEN: "${CF_TUNNEL_TOKEN:?CF_TUNNEL_TOKEN must be set in .env when tunnel profile is active}"
+      NO_AUTOUPDATE: "true"
+
     tmpfs:
-      - /tmp:size=16m,mode=1777,uid=65534,gid=65534,nosuid,nodev,noexec
-      - /home/nonroot/.cloudflared:size=8m,mode=0700,uid=65534,gid=65534,nosuid,nodev,noexec
+      - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
+      - /home/nonroot/.cloudflared:size=8m,mode=0700,uid=65532,gid=65532,nosuid,nodev,noexec
+
     networks:
-      - gateway_internal
+      - egress
+      - org_ingress
+
     security_opt:
       - no-new-privileges:true
+
     cap_drop:
       - ALL
+
     pids_limit: 50
     mem_limit: 128m
     memswap_limit: 128m
+
     deploy:
       resources:
         limits:
+          cpus: "0.5"
           memory: 128M
           pids: 50
+
     profiles:
       - tunnel
-      - all
+
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
       org.opencontainers.image.vendor: "Isora Cloud Group"
       com.isora.website: "https://stratum.isora.com.co"
       com.isora.security: "security@isora.com.co"
       com.stratum-core.component: "organization-tunnel"
+      com.stratum-core.scenario: "multi-org"
       com.stratum-core.organization: "${TENANT_ORG}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
   # --------------------------------------------------------------------------
-  # 2. Organization Boundary Client (Layer 7 Ingress Router & Demultiplexer)
+  # 2. Organization Boundary Client (Layer 7 Ingress Router & L4 DB Egress)
+  # Activated declaratively via COMPOSE_PROFILES=multi-org or `--profile multi-org`.
+  # Accepts HTTP strictly from `org_ingress` (`${TENANT_INGRESS_SUBNET}`),
+  # dispatches to `org_internal` workloads, and proxies L4 DB streams to
+  # `stratum-database-core` over `stratum_dmz`.
   # --------------------------------------------------------------------------
   nginx-org-boundary:
     <<: *defaults
-    image: ${NGINX_IMAGE:-nginx:latest}
+    image: ${NGINX_IMAGE:-nginx}:${NGINX_VERSION:-1.28-alpine}
     container_name: stratum-org-${TENANT_ORG:?TENANT_ORG must be set in .env}-nginx
     init: true
 
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        envsubst '$$TENANT_INGRESS_SUBNET $$STRATUM_DMZ_SUBNET' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+
     environment:
       TZ: ${TZ:-America/Bogota}
+      TENANT_INGRESS_SUBNET: ${TENANT_INGRESS_SUBNET:-172.31.10.0/28}
+      STRATUM_DMZ_SUBNET: ${STRATUM_DMZ_SUBNET:-172.16.0.0/24}
 
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
 
     tmpfs:
@@ -111,6 +146,7 @@ services:
       - /var/cache/nginx:size=64m,mode=0755,nosuid,nodev,noexec
 
     networks:
+      org_ingress:
       stratum_dmz:
       org_internal:
         aliases:
@@ -151,6 +187,9 @@ services:
       retries: 3
       start_period: 10s
 
+    profiles:
+      - multi-org
+
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
       org.opencontainers.image.vendor: "Isora Cloud Group"
@@ -158,67 +197,49 @@ services:
       com.isora.security: "security@isora.com.co"
       com.stratum-core.component: "organization-island"
       com.stratum-core.role: "boundary-client"
+      com.stratum-core.scenario: "multi-org"
       com.stratum-core.organization: "${TENANT_ORG}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
   # --------------------------------------------------------------------------
-  # 3. Sovereign In-Memory Engine (Tenant Redis: Cache, Queues, Pub/Sub & Sockets)
-  # Activated declaratively via COMPOSE_PROFILES=cache (or profile 'all').
-  # Provides unified, isolated in-memory broker for all workloads in this island.
+  # 3. Sovereign In-Memory Engine (Valkey 8.1 ACL — BSD-3-Clause)
+  # Activated declaratively via COMPOSE_PROFILES=cache or `--profile cache`.
+  # Provides unified, isolated RESP cache, queues, Pub/Sub & sockets broker
+  # inside `org_internal` (`redis` alias kept strictly for compatibility).
   # --------------------------------------------------------------------------
-  redis:
+  valkey:
     <<: *defaults
-    image: ${REDIS_IMAGE:-redis:latest}
-    container_name: stratum-org-${TENANT_ORG:?TENANT_ORG must be set in .env}-redis
+    image: ${STRATUM_CACHE_IMAGE:-valkey/valkey}:${STRATUM_CACHE_VERSION:-8.1-alpine}
+    container_name: stratum-org-${TENANT_ORG:?TENANT_ORG must be set in .env}-valkey
     init: true
+    user: "999:1000"
+    read_only: true
 
     environment:
-      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"
-      REDISCLI_AUTH: "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"
+      TZ: ${TZ:-America/Bogota}
+      VALKEY_PASSWORD: "${VALKEY_PASSWORD:?VALKEY_PASSWORD must be set in .env}"
 
-    command:
-      - "redis-server"
-      - "--requirepass"
-      - "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"
-      - "--save"
-      - ""
-      - "--appendonly"
-      - "no"
-      - "--maxmemory"
-      - "${REDIS_MAXMEMORY:-256mb}"
-      - "--maxmemory-policy"
-      - "${REDIS_MAXMEMORY_POLICY:-volatile-lru}"
-      - "--tcp-backlog"
-      - "511"
-      - "--timeout"
-      - "300"
-      - "--rename-command"
-      - "CONFIG"
-      - ""
-      - "--rename-command"
-      - "MODULE"
-      - ""
-      - "--rename-command"
-      - "DEBUG"
-      - ""
-      - "--rename-command"
-      - "SHUTDOWN"
-      - ""
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printf 'user default on >%s ~* &* +@all -acl -config -module -debug -shutdown -save -bgsave -bgrewriteaof -replicaof -slaveof\n' "$$VALKEY_PASSWORD" > /tmp/users.acl
+        chmod 600 /tmp/users.acl
+        exec valkey-server --aclfile /tmp/users.acl --save "" --appendonly no --maxmemory "${VALKEY_MAXMEMORY:-256mb}" --maxmemory-policy "${VALKEY_MAXMEMORY_POLICY:-allkeys-lru}" --tcp-backlog 511 --timeout 300 --dir /data
 
     networks:
       org_internal:
         aliases:
-          - redis
+          - valkey
           - cache
-          - redis-bus
-
-    read_only: true
-    user: "redis:redis"
+          - valkey-bus
+          - redis
 
     tmpfs:
       - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
-      - /data:size=16m,mode=0777,nosuid,nodev,noexec
+      - /data:size=16m,mode=0700,uid=999,gid=1000,nosuid,nodev,noexec
 
     security_opt:
       - no-new-privileges:true
@@ -227,20 +248,20 @@ services:
       - ALL
 
     pids_limit: 50
-    mem_limit: ${REDIS_MEM_LIMIT:-384m}
-    memswap_limit: ${REDIS_MEM_LIMIT:-384m}
+    mem_limit: ${VALKEY_MEM_LIMIT:-384m}
+    memswap_limit: ${VALKEY_MEM_LIMIT:-384m}
 
     deploy:
       resources:
         limits:
           cpus: "0.5"
-          memory: "${REDIS_MEM_LIMIT:-384M}"
+          memory: "${VALKEY_MEM_LIMIT:-384M}"
           pids: 50
         reservations:
           memory: "32M"
 
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 3
@@ -248,7 +269,6 @@ services:
 
     profiles:
       - cache
-      - all
 
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
@@ -258,25 +278,27 @@ services:
       com.stratum-core.component: "organization-island"
       com.stratum-core.role: "tenant-cache"
       com.stratum-core.organization: "${TENANT_ORG}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
   # --------------------------------------------------------------------------
-  # 4. Dedicated Relational Engine (PostgreSQL - Strict Tenant Sovereignty)
-  # Activated declaratively via COMPOSE_PROFILES=relational or 'dedicated-db'.
-  # When inactive, workloads fall back to stratum-core shared persistence.
+  # 4. Dedicated Relational Engine (PostgreSQL 16 — Strict Tenant Sovereignty)
+  # Activated declaratively via COMPOSE_PROFILES=relational or `dedicated-db`.
+  # Enforces scram-sha-256 authentication & password encryption.
   # --------------------------------------------------------------------------
   postgres:
     <<: *defaults
-    image: ${POSTGRES_IMAGE:-postgres:latest}
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     container_name: stratum-org-${TENANT_ORG:?TENANT_ORG must be set in .env}-postgres
     init: true
+    command: ["postgres", "-c", "password_encryption=scram-sha-256"]
 
     environment:
       TZ: ${TZ:-America/Bogota}
       POSTGRES_DB: "${POSTGRES_DB:-${TENANT_ORG}_main}"
       POSTGRES_USER: "${POSTGRES_USER:-stratum_admin}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}"
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
       PGDATA: "/var/lib/postgresql/data/pgdata"
 
     volumes:
@@ -329,7 +351,6 @@ services:
     profiles:
       - relational
       - dedicated-db
-      - all
 
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
@@ -339,24 +360,24 @@ services:
       com.stratum-core.component: "organization-island"
       com.stratum-core.role: "tenant-relational-db"
       com.stratum-core.organization: "${TENANT_ORG}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
   # --------------------------------------------------------------------------
-  # 5. Dedicated Document Engine (MongoDB - Strict Tenant Sovereignty)
-  # Activated declaratively via COMPOSE_PROFILES=document or 'dedicated-db'.
+  # 5. Dedicated Document Engine (MongoDB 8.0 — Strict Tenant Sovereignty)
+  # Activated declaratively via COMPOSE_PROFILES=document or `dedicated-db`.
   # Single-node replica set 'rs0' with automated keyfile & replica-set init.
   # --------------------------------------------------------------------------
   mongodb:
     <<: *defaults
-    image: ${MONGO_IMAGE:-mongo:latest}
+    image: ${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}
     container_name: stratum-org-${TENANT_ORG:?TENANT_ORG must be set in .env}-mongodb
     init: true
 
     environment:
       TZ: ${TZ:-America/Bogota}
       GLIBC_TUNABLES: "glibc.pthread.rseq=1"
-      MONGO_INITDB_ROOT_USERNAME: "${MONGO_ROOT_USER:-stratum_admin}"
+      MONGO_INITDB_ROOT_USERNAME: "${MONGO_ROOT_USERNAME:-${MONGO_ROOT_USER:-stratum_admin}}"
       MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}"
 
     entrypoint:
@@ -366,7 +387,7 @@ services:
         if [ ! -f /data/configdb/mongo-keyfile ]; then
           openssl rand -base64 756 > /data/configdb/mongo-keyfile
         fi
-        chown 999:999 /data/configdb/mongo-keyfile 2>/dev/null || true
+        chown 999:999 /data/configdb/mongo-keyfile
         chmod 400 /data/configdb/mongo-keyfile
         exec docker-entrypoint.sh mongod --bind_ip_all --replSet rs0 --keyFile /data/configdb/mongo-keyfile
 
@@ -415,7 +436,10 @@ services:
       test:
         - "CMD-SHELL"
         - |
-          mongosh --host $$(hostname) --port 27017 -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --quiet --eval '
+          mongosh --host $$(hostname) --port 27017 --quiet --eval '
+            var adminDb = db.getSiblingDB("admin");
+            var authRes = adminDb.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
+            if (!authRes || !authRes.ok) { quit(1); }
             try {
               if (rs.status().ok === 1) { quit(0); }
             } catch (e) {
@@ -432,7 +456,6 @@ services:
     profiles:
       - document
       - dedicated-db
-      - all
 
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
@@ -442,27 +465,42 @@ services:
       com.stratum-core.component: "organization-island"
       com.stratum-core.role: "tenant-document-db"
       com.stratum-core.organization: "${TENANT_ORG}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
 networks:
+  # NAT egress network provisioned by stratum-core/scripts/init-core-networks.sh (enable_icc=false)
+  egress:
+    name: ${STRATUM_EGRESS_NETWORK:-stratum_egress}
+    external: true
+
+  # Sovereign ingress anteroom between org cloudflared and nginx-org-boundary (internal: true)
+  org_ingress:
+    name: ${TENANT_INGRESS_NETWORK:-stratum_${TENANT_ORG}_ingress}
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${TENANT_INGRESS_SUBNET:-172.31.10.0/28}
+    labels:
+      com.stratum-core.managed-by: "stratum-org"
+      com.stratum-core.organization: "${TENANT_ORG}"
+      com.stratum-core.role: "tenant-ingress"
+
   # Internal sovereign network for this specific organization's workloads (blind / air-gapped)
   org_internal:
     name: ${TENANT_NETWORK:-stratum_${TENANT_ORG}_internal}
     driver: bridge
     internal: true
+    enable_ipv6: false
     labels:
       com.stratum-core.managed-by: "stratum-org"
       com.stratum-core.organization: "${TENANT_ORG}"
 
-  # Shared platform DMZ network (Provisioned by stratum-core/dmz)
+  # Shared platform DMZ network (Provisioned by stratum-core/dmz, internal: true)
   stratum_dmz:
     name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}
-    external: true
-
-  # Platform Gateway network to deliver tunnel ingress to NPM (Provisioned by stratum-core/gateway)
-  gateway_internal:
-    name: ${STRATUM_GATEWAY_NETWORK:-stratum_gateway_internal}
     external: true
 
 volumes:
