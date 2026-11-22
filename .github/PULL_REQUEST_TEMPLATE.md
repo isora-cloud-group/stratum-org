@@ -8,8 +8,8 @@ Please include a concise summary of the architectural or configuration changes i
 - [ ] Documentation or runbook update
 
 ## Stratum Architectural Checklist
-- [ ] `docker compose config --quiet` passes across all profiles (`default`, `cache`, `tunnel`, `dedicated-db`, `all`).
-- [ ] Zero physical host ports (`0.0.0.0` or `127.0.0.1`) are exposed.
-- [ ] `org_internal` network retains `internal: true`.
-- [ ] Container retains `read_only: true`, `no-new-privileges: true`, and `cap_drop: [ALL]`.
-- [ ] Nginx configuration syntax verified (`nginx -t`).
+- [ ] `docker compose --env-file .env.example --profile multi-org --profile cache --profile tunnel --profile dedicated-db config --quiet` passes across all explicit profiles (zero unprofiled services, no legacy `all`).
+- [ ] Zero Public Ports (`0.0.0.0` / `::` / host `ports:` prohibited).
+- [ ] `org_ingress` and `org_internal` retain `internal: true` and `enable_ipv6: false`.
+- [ ] Containers retain `read_only: true`, `no-new-privileges: true`, and `cap_drop: [ALL]`.
+- [ ] Nginx template syntax verified via `envsubst` + `nginx -t -c /tmp/nginx.conf` (with `TENANT_INGRESS_SUBNET` barrier).

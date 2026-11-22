@@ -8,10 +8,10 @@ Contributions to **Stratum Organization Island Tier** are welcomed. This reposit
 
 Every contribution must maintain the following architectural principles established by **Sandra Gabriela Puerto Torres**:
 
-1. **Dual-Homed Boundary Isolation:** The boundary proxy is the ONLY component permitted to attach to both `stratum_dmz` and `stratum_${TENANT_ORG}_internal`. Workloads must never join `stratum_dmz`.
-2. **Zero Host Exposure:** No container in this repository may publish host ports (`ports: []`). All traffic must route through internal Docker networks.
-3. **Tenant Agnosticism:** Never introduce organization-specific hardcoded names, paths, or domains. All tenant properties must remain configurable through environment variables (`${TENANT_ORG}`).
-4. **Hardening Baseline:** Preserve `read_only: true`, `cap_drop: [ALL]`, and `tmpfs` mounts.
+1. **Tri-Zone Boundary Isolation:** Only `nginx-org-boundary` (`multi-org` profile) bridges `stratum_${TENANT_ORG}_ingress`, `stratum_${TENANT_ORG}_internal`, and `stratum_dmz` (L4 egress only). Workloads, `valkey`, and dedicated DBs must never join `stratum_dmz` or `org_ingress`. `cloudflared` (`tunnel` profile) bridges solely `stratum_egress` and `org_ingress`.
+2. **Zero Public Ports & Explicit Profiles:** No container in this repository may publish host ports (`ports:` is forbidden). Every service must declare an explicit `profiles:` list (no legacy `all`).
+3. **Tenant Agnosticism & Pinned Images:** Never introduce organization-specific hardcoded names, paths, or `:latest` tags. All tenant properties must remain configurable via `.env` (`${TENANT_ORG}`).
+4. **Hardening Baseline:** Preserve `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges: true`, Valkey 8.1 `--aclfile`, and `tmpfs` mounts.
 
 ---
 

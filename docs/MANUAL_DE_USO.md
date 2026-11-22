@@ -4,13 +4,14 @@
 > **«Aislamiento por diseño, no por disciplina»**  
 > *(“Isolation by design, not by discipline”)*
 >
-> *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento de red por organización y un plano de control administrativo en línea de comandos. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
+> *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento mediante namespaces de red del kernel Linux y firewall `DOCKER-USER`. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
 
 **Componente:** Isla de Aislamiento Organizacional (Tier 2)  
-**Versión:** 1.1.0  
+**Versión:** 3.0.0  
 **Licencia:** Apache License, Version 2.0 (Apache-2.0)  
-**Titularidad:** Sandra Gabriela Puerto Torres / Isora Cloud Group  
-**Contacto y Soporte:** `contact@isora.com.co` | [https://sandrapuerto.com](https://sandrapuerto.com)
+**Titularidad:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group  
+**Avisos de Terceros:** [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) *(incluye alerta SSPL v1 para MongoDB)*  
+**Contacto y Soporte:** `contact@isora.com.co` | [https://stratum.isora.com.co](https://stratum.isora.com.co) | [https://sandrapuerto.com](https://sandrapuerto.com)
 
 ---
 
@@ -19,180 +20,195 @@
 2. [Requisitos Previos de Infraestructura](#2-requisitos-previos-de-infraestructura)
 3. [Estructura del Directorio de la Isla](#3-estructura-del-directorio-de-la-isla)
 4. [Paso 1: Configuración de Variables de Entorno (.env)](#4-paso-1-configuración-de-variables-de-entorno-env)
-5. [Paso 2: Despliegue y Puesta en Marcha](#5-paso-2-despliegue-y-puesta-en-marcha)
-6. [Paso 3: Verificación de Aislamiento y Salud](#6-paso-3-verificación-de-aislamiento-y-salud)
+5. [Paso 2: Despliegue, Perfiles y Migración desde Redis a Valkey](#5-paso-2-despliegue-perfiles-y-migración-desde-redis-a-valkey)
+6. [Paso 3: Verificación de Aislamiento, ACLs y Salud](#6-paso-3-verificación-de-aislamiento-acls-y-salud)
 7. [Paso 4: Adición de Rutas L7 hacia Cargas de Trabajo](#7-paso-4-adición-de-rutas-l7-hacia-cargas-de-trabajo)
 8. [Paso 5: Conexión con la Capa de Persistencia (Split-Horizon)](#8-paso-5-conexión-con-la-capa-de-persistencia-split-horizon)
-9. [Resolución de Problemas Frecuentes (Troubleshooting)](#9-resolución-de-problemas-frecuentes-troubleshooting)
-10. [Comandos Rápidos de Referencia](#10-comandos-rápidos-de-referencia)
+9. [Modelo de Responsabilidad Compartida](#9-modelo-de-responsabilidad-compartida)
+10. [Resolución de Problemas Frecuentes (Troubleshooting)](#10-resolución-de-problemas-frecuentes-troubleshooting)
+11. [Comandos Rápidos de Referencia](#11-comandos-rápidos-de-referencia)
 
 ---
 
 ## 1. Introducción y Topología de la Isla
 
-`stratum-org` proporciona el perímetro de red aislado para una única organización o inquilino. Cada organización en un servidor Docker compartido debe contar con su propia instancia de esta plantilla.
+`stratum-org` proporciona el perímetro de red aislado para una organización en despliegues `multi-org` o `multi-org-dedicated`. Cada organización cuenta con su propia antesala de ingreso (`stratum_<org>_ingress`) y su propia red interna privada (`stratum_<org>_internal`), separadas mediante **namespaces de red del kernel Linux y reglas `DOCKER-USER`** (nunca denominamos a esto "aislamiento físico").
 
 ```
-       [Zona DMZ Compartida: stratum_dmz]
-                       │
-                       ▼
-       ┌──────────────────────────────────────────────┐
-       │ Enrutador de Frontera (Nginx Dual-Homed)     │
-       │ stratum-org-<org>-nginx                      │
-       └──────────────────────┬───────────────────────┘
-                              │
-  ┌───────────────────────────┴──────────────────────────────┐
-  │ Red Interna Privada: stratum_<org>_internal (Ciega)       │
-  │                                                          │
-  │  ┌──────────────────────┐      ┌──────────────────────┐  │
-  │  │ Cargas de Trabajo    │      │ Redis Soberano       │  │
-  │  │ (Laravel, APIs, etc.)│◄────►│ (Caché / Sesiones)   │  │
-  │  └──────────┬───────────┘      └──────────────────────┘  │
-  │             │                                            │
-  │             ▼ (Conecta a: stratum-database-nginx)        │
-  │  [Enrutado vía Split-Horizon hacia Persistencia DMZ]     │
-  └──────────────────────────────────────────────────────────┘
+           [Cloudflare Edge (Cuenta soberana de la Org)]
+                                 │ (7844/udp+tcp saliente vía stratum_egress)
+                                 ▼
+              ┌─────────────────────────────────────┐
+              │ stratum-tunnel-<org> (cloudflared)  │
+              └──────────────────┬──────────────────┘
+                                 │
+       [Antesala: stratum_<org>_ingress (internal: true, /28)]
+                                 │ (HTTP :80 allow TENANT_INGRESS_SUBNET)
+                                 ▼
+        ┌──────────────────────────────────────────────────────┐
+        │ Enrutador de Frontera (nginx-org-boundary)           │
+        │ stratum-org-<org>-nginx                              │
+        │ · HTTP :80 bloqueado (403) desde DMZ y org_internal  │
+        │ · Stream L4 (:5432/:27017) hacia stratum_dmz         │
+        └─────────┬──────────────────────────────┬─────────────┘
+                  │                              │ (L4 egress sobre stratum_dmz)
+                  ▼                              ▼
+ ┌────────────────────────────────────┐  [stratum-database-core en stratum_dmz]
+ │ Red Interna: stratum_<org>_internal│
+ │ (internal: true, IPv6 desactivado) │
+ │                                    │
+ │  ┌────────────────┐ ┌────────────┐ │
+ │  │ Cargas Tier 3  │◄┤ Valkey 8.1 │ │
+ │  │ (Apps/Workers) │ │ (ACL 999)  │ │
+ │  └───────┬────────┘ └────────────┘ │
+ │          │ (stratum-database-nginx)│
+ └──────────┴─────────────────────────┘
 ```
 
 ### Reglas de Oro de Seguridad
-1. **Cero Puertos Expuestos:** La isla **nunca** publica puertos en el host anfitrión (`ports: - "80:80"` está estrictamente prohibido).
-2. **Red Interna Ciega:** La red `stratum_<org>_internal` cuenta con la directiva `internal: true`, impidiendo cualquier tráfico directo a Internet no autorizado.
-3. **Redis Soberano Local:** La instancia de Redis vive confinada dentro de la red del inquilino; nunca se comparte entre organizaciones (conforme a ADR-0003).
+1. **Zero Public Ports («Cero Puertos Públicos»):** La isla **nunca** publica puertos en `0.0.0.0`, `::` ni interfaces del host anfitrión (`ports:` está prohibido).
+2. **Antesala de Ingreso Unidireccional (`org_ingress`):** En modo `multi-org`, `cloudflared` conecta directamente contra `nginx-org-boundary` a través de `stratum_<org>_ingress` (`internal: true`), sin pasar por un NPM compartido. El servidor HTTP rechaza con `403 Forbidden` cualquier petición que provenga de `stratum_dmz` o de `stratum_<org>_internal`.
+3. **Redes Ciegas:** Tanto `stratum_<org>_ingress` como `stratum_<org>_internal` declaran `internal: true` y `enable_ipv6: false`.
+4. **Valkey 8.1 Soberano (BSD-3-Clause):** Reemplaza a Redis con ejecución no-root (`999:1000`), sistema de archivos `read_only: true` y control de comandos mediante `--aclfile` (`/tmp/users.acl`, modo `0600`).
 
 ---
 
 ## 2. Requisitos Previos de Infraestructura
 
-Antes de desplegar una nueva organización, verifique que los servicios perimetrales de Tier 1 (`stratum-core`) se encuentren activos:
+Antes de desplegar una organización, verifique que Tier 1 (`stratum-core`) esté activo con las redes base y el firewall `DOCKER-USER`:
 
 ```bash
 # 1. Verificar versión de Docker y Docker Compose
 docker compose version
 # Salida esperada: Docker Compose version v2.20+ o superior
 
-# 2. Comprobar que la red DMZ exista
+# 2. Comprobar redes base (stratum_egress y stratum_dmz)
+docker network inspect stratum_egress >/dev/null 2>&1 && echo "✅ Red stratum_egress activa" || echo "❌ Ejecutar stratum-core/scripts/init-core-networks.sh"
 docker network inspect stratum_dmz >/dev/null 2>&1 && echo "✅ Red stratum_dmz activa" || echo "❌ Falta iniciar stratum-core/dmz"
-
-# 3. Comprobar que el gateway perimetral esté en ejecución
-docker ps --filter "name=stratum-gateway-npm" --format "{{.Names}}: {{.Status}}"
 ```
 
 ---
 
 ## 3. Estructura del Directorio de la Isla
 
-Una instancia de organización debe organizarse como un directorio independiente en el sistema de archivos (ejemplo: `/opt/stratum-islands/org-acme` o `./org-acme`):
+Cada instancia organizacional opera desde su propio directorio en el host (ejemplo: `/opt/stratum-islands/org-acme`):
 
 ```
 org-acme/
-├── docker-compose.yml       # Definición de servicios y redes aisladas
-├── .env                     # Variables de entorno específicas del inquilino
-├── .env.example             # Plantilla de referencia de variables
+├── docker-compose.yml        # Definición con perfiles explícitos y redes aisladas
+├── .env                      # Variables y secretos del inquilino (chmod 600)
+├── .env.example              # Plantilla de referencia con versiones fijadas
+├── THIRD-PARTY-NOTICES.md    # Licencias upstream (Valkey BSD-3, MongoDB SSPL v1)
 ├── nginx/
-│   ├── nginx.conf           # Configuración principal con soporte stream L4
-│   └── conf.d/              # Rutas L7 generadas para las cargas de trabajo
-│       └── app-acme.conf    # Proxy reverso hacia servicios internos
+│   ├── nginx.conf.template   # Plantilla renderizada vía envsubst a /tmp/nginx.conf
+│   └── conf.d/               # Rutas L7 modulares para las cargas de trabajo
+│       └── app-acme.conf
 └── docs/
-    └── MANUAL_DE_USO.md     # Este manual de operación
+    └── MANUAL_DE_USO.md      # Este manual operativo
 ```
 
 ---
 
 ## 4. Paso 1: Configuración de Variables de Entorno (.env)
 
-Copie la plantilla de variables e ingrese los datos correspondientes:
+Copie la plantilla y restrinja permisos antes de editar:
 
 ```bash
-cp .env.example .env
+cp .env.example .env && chmod 600 .env
 nano .env
 ```
 
 ### Tabla de Variables Requeridas y Perfiles Operativos
 
-| Variable | Tipo | Ejemplo | Descripción |
+| Variable | Tipo / Formato | Ejemplo | Descripción |
 | :--- | :--- | :--- | :--- |
-| `TENANT_ORG` | Cadena (minúsculas, a-z0-9) | `acme` | Identificador único de la organización en minúsculas sin espacios. |
-| `COMPOSE_PROFILES` | Perfiles separados por coma | `cache` | Activa componentes modulares: `cache`, `tunnel`, `relational`, `document`, `dedicated-db`, `all`. |
-| `REDIS_PASSWORD` | Secreto Alfanumérico | *(Generar)* | Clave de autenticación para el Redis soberano del inquilino (perfil `cache`). |
-| `CF_TUNNEL_TOKEN` | Token secreto | *(Opcional)* | Token de Cloudflare Zero Trust si la organización trae su propio túnel (perfil `tunnel`). |
-| `POSTGRES_PASSWORD` | Secreto Alfanumérico | *(Opcional)* | Contraseña de PostgreSQL dedicado si la organización no comparte el Core (perfil `relational`). |
-| `MONGO_ROOT_PASSWORD`| Secreto Alfanumérico | *(Opcional)* | Contraseña de MongoDB dedicado si la organización no comparte el Core (perfil `document`). |
+| `TENANT_ORG` | Alfanumérico minúsculas `[a-z0-9]` | `acme` | Slug único de la organización en minúsculas sin guiones ni espacios. |
+| `COMPOSE_PROFILES` | Perfiles aditivos por coma | `multi-org,cache` | Perfiles explícitos: `multi-org`, `cache`, `tunnel`, `relational`, `document`, `dedicated-db` (perfil legacy `all` eliminado). |
+| `TENANT_INGRESS_SUBNET` | CIDR `/28` único por org | `172.31.10.0/28` | Subred de la antesala `stratum_<org>_ingress` (no solapar con otras orgs). |
+| `STRATUM_DMZ_SUBNET` | CIDR de la DMZ central | `172.16.0.0/24` | Subred DMZ bloqueada en HTTP/stream entrante del router. |
+| `VALKEY_PASSWORD` | Secreto alfanumérico | *(Generar)* | Contraseña para Valkey 8.1 (`cache`), escrita en `/tmp/users.acl` (`0600`). |
+| `CF_TUNNEL_TOKEN` | Token secreto | *(Opcional)* | Token de Cloudflare Zero Trust pasado por variable `TUNNEL_TOKEN` (perfil `tunnel`). |
+| `POSTGRES_PASSWORD` | Secreto alfanumérico | *(Opcional)* | Contraseña PostgreSQL 16 dedicado (`scram-sha-256`, perfiles `relational` / `dedicated-db`). |
+| `MONGO_ROOT_PASSWORD` | Secreto alfanumérico | *(Opcional)* | Contraseña MongoDB 8.0 dedicado (`rs0`, perfiles `document` / `dedicated-db`). |
 
 > [!TIP]
-> **Modos de Despliegue según Necesidad de la Organización:**
-> * **Estándar con Caché Compartida (Recomendado):** `COMPOSE_PROFILES=cache`  
->   Levanta el enrutador Nginx y un Redis soberano único para todas las apps de esta organización.
-> * **Ligero (Sin Caché local):** `COMPOSE_PROFILES=` (vacío)  
->   Levanta solo el router perimetral. Todas las cargas consumen persistencia compartida en el Core.
-> * **Soberanía Estricta (Aislamiento Total de Datos):** `COMPOSE_PROFILES=cache,dedicated-db`  
->   Levanta Redis + PostgreSQL dedicado + MongoDB dedicado en la red interna de la organización.
+> **Perfiles Explícitos (Sin Servicios Sin Perfil):**  
+> Todos los servicios en `docker-compose.yml` declaran `profiles:`. Para levantar el enrutador de frontera junto con Valkey soberano y túnel Cloudflare use:
+> `COMPOSE_PROFILES=multi-org,cache,tunnel` (o pase `--profile multi-org --profile cache --profile tunnel`).
 
 ---
 
-## 5. Paso 2: Despliegue y Puesta en Marcha
+## 5. Paso 2: Despliegue, Perfiles y Migración desde Redis a Valkey
 
-Una vez configurado el archivo `.env`, inicie los contenedores de la isla según los perfiles seleccionados:
+> [!CAUTION]
+> **ADVERTENCIA OBLIGATORIA ANTES DE MIGRAR DESDE REDIS A VALKEY 8.1:**  
+> Stratum opera la caché/bus en memoria sin persistencia en disco (`--save "" --appendonly no`, ADR-0003 / ADR-0005). Si está migrando una organización existente desde un contenedor `redis` heredado hacia `valkey` (`valkey/valkey:8.1-alpine`):  
+> 1. Ponga las aplicaciones cliente en modo mantenimiento o pause los despachadores de trabajos.  
+> 2. **Vacíe/drene todas las colas activas** (Laravel Queue, Celery, trabajos pendientes en memoria) y espere a que los workers terminen los trabajos en curso.  
+> 3. Detenga el contenedor Redis legado y levante el nuevo perfil `cache` con `valkey`.  
+> *(Uso nominativo: el alias de red `redis` y variables como `REDISCLI_AUTH` o `REDIS_CLIENT` se mantienen únicamente como referencia nominativa de compatibilidad de protocolo RESP2/RESP3 frente a la marca registrada Redis®).*
+
+### Despliegue Inicial
 
 ```bash
-# Validar la sintaxis de docker-compose sin iniciar
-docker compose config
+# Validar sintaxis de Compose sin iniciar contenedores
+docker compose config --quiet
 
-# Levantar los servicios en segundo plano con el perfil de caché (recomendado)
-docker compose --profile cache up -d
-
-# O si definió COMPOSE_PROFILES=cache en su .env:
-docker compose up -d
+# Levantar frontera organizacional + Valkey soberano (+ túnel si aplica)
+docker compose --profile multi-org --profile cache up -d
 ```
 
 ### Verificación del Despliegue
 ```bash
 docker compose ps
 ```
-
-Deberá observar dos contenedores en estado `Up (healthy)`:
-1. `stratum-org-acme-nginx` (Enrutador de frontera L7 y proxy split-horizon).
-2. `stratum-org-acme-redis` (Servidor de caché y sesiones local).
+Observará `stratum-org-acme-nginx` y `stratum-org-acme-valkey` en estado `Up (healthy)`.
 
 ---
 
-## 6. Paso 3: Verificación de Aislamiento y Salud
+## 6. Paso 3: Verificación de Aislamiento, ACLs y Salud
 
-Ejecute las siguientes comprobaciones para garantizar que la isla está correctamente aislada:
-
-### Prueba 1: Pertenencia a Redes de Nginx
-El contenedor de Nginx debe estar conectado a **exactamente dos redes** (`stratum_dmz` y su red interna):
+### Prueba 1: Pertenencia a Redes de Nginx (`nginx-org-boundary`)
+Debe pertenecer exactamente a tres redes (`stratum_<org>_ingress`, `stratum_dmz` y `stratum_<org>_internal`):
 ```bash
 docker inspect stratum-org-acme-nginx --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
-# Salida esperada: stratum_dmz stratum_acme_internal
 ```
 
-### Prueba 2: Aislamiento Estricto de Redis
-El contenedor de Redis debe estar conectado **únicamente a la red interna**:
+### Prueba 2: Aislamiento Estricto de Valkey 8.1
+`valkey` debe pertenecer **únicamente** a `stratum_acme_internal` (`internal: true`):
 ```bash
-docker inspect stratum-org-acme-redis --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
-# Salida esperada: stratum_acme_internal (NUNCA stratum_dmz)
+docker inspect stratum-org-acme-valkey --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+# Salida esperada: stratum_acme_internal (NUNCA stratum_dmz ni ingress)
 ```
 
-### Prueba 3: Conexión con Autenticación a Redis
+### Prueba 3: Salud y Restricción ACL de Valkey (`REDISCLI_AUTH`)
+`valkey-cli` en Valkey 8.1 lee la variable `REDISCLI_AUTH` (ignora `VALKEYCLI_AUTH`):
 ```bash
-docker compose exec stratum-org-acme-redis redis-cli -a "$REDIS_PASSWORD" ping
+docker compose exec valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli ping'
 # Salida esperada: PONG
+
+docker compose exec valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli CONFIG GET maxmemory'
+# Salida esperada: NOPERM User default has no permissions to run the 'config|get' command
+```
+
+### Prueba 4: Barrera HTTP Unidireccional (`CON-01`)
+```bash
+# Desde dentro del contenedor nginx (loopback): 200 OK
+docker compose exec nginx-org-boundary curl -fsS http://127.0.0.1:80/healthz
+
+# Desde cualquier contenedor en stratum_dmz o stratum_acme_internal: 403 Forbidden
 ```
 
 ---
 
 ## 7. Paso 4: Adición de Rutas L7 hacia Cargas de Trabajo
 
-Para exponer una aplicación (ej. una app web en el puerto interno 8080) hacia el Gateway central, agregue un archivo de configuración en `nginx/conf.d/`:
-
 ### Método A: Usando `stratum-cli` (Recomendado y Atómico)
 ```bash
-stratum route add acme web-app app-backend:8080 --domain app.acme.example.com
+stratum route add acme web-app --domain app.acme.example.com --target app-backend:8080
 ```
 
 ### Método B: Declaración Manual en `nginx/conf.d/app.conf`
-Cree el archivo `nginx/conf.d/app.conf`:
-
 ```nginx
 server {
     listen 80;
@@ -203,77 +219,75 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
         proxy_connect_timeout 60s;
         proxy_read_timeout 300s;
     }
 }
 ```
+*(La directiva global `allow ${TENANT_INGRESS_SUBNET}; deny all;` en `http {}` protege automáticamente todos los archivos en `conf.d/*.conf`).*
 
-Recargue la configuración de Nginx sin interrumpir conexiones:
+Valide y recargue sin cortar conexiones:
 ```bash
-docker compose exec stratum-org-acme-nginx nginx -s reload
+docker compose exec nginx-org-boundary nginx -t -c /tmp/nginx.conf && \
+docker compose exec nginx-org-boundary nginx -s reload
 ```
 
 ---
 
 ## 8. Paso 5: Conexión con la Capa de Persistencia (Split-Horizon)
 
-Cualquier carga de trabajo que se agregue a la red interna de la organización puede conectarse a los motores centralizados de base de datos utilizando el hostname virtual:
-
+Las aplicaciones en `stratum_<org>_internal` acceden a la persistencia central mediante el alias del enrutador:
 * **PostgreSQL:** `stratum-database-nginx:5432`
 * **MongoDB:** `stratum-database-nginx:27017`
 
-### ¿Cómo Funciona?
-1. La aplicación resuelve `stratum-database-nginx` dentro de la red interna, el cual es un alias que apunta a la interfaz local del enrutador Nginx de la isla.
-2. El enrutador intercepta la conexión TCP en Capa 4 (`stream`) y la reenvía a través de la DMZ al proxy `stratum-database-core`.
-3. El proxy central reenvía la conexión al motor en la red ciega de datos.
-4. **Resultado:** La aplicación nunca conoce las IPs reales de los servidores de base de datos, y los motores de persistencia jamás están expuestos directamente a la red del inquilino.
+El bloque `stream {}` de `nginx-org-boundary` bloquea el acceso L4 procedente de `stratum_dmz` y `org_ingress`, aceptando únicamente conexiones desde las cargas internas hacia `stratum-database-core`.
 
 ---
 
-## 9. Resolución de Problemas Frecuentes (Troubleshooting)
+## 9. Modelo de Responsabilidad Compartida
 
-### Problema 1: `network stratum_dmz declared as external, but could not be found`
-* **Causa:** La infraestructura central de `stratum-core` no ha sido iniciada.
-* **Solución:**
-  ```bash
-  cd /ruta/a/stratum-core/dmz
-  docker compose up -d
-  ```
+- **Responsabilidad de Stratum:** Aislamiento entre organizaciones mediante namespaces de red del kernel Linux (`internal: true`), `stratum_egress` con `enable_icc=false` + `DOCKER-USER`, barrera de ingreso unidireccional (`allow ${TENANT_INGRESS_SUBNET}; deny all;`), ACLs en Valkey 8.1 y endurecimiento base (`read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`).
+- **Responsabilidad del Operador / Organización:** En el perfil estándar `multi-org`, múltiples aplicaciones de la misma organización comparten el puente `stratum_${TENANT_ORG}_internal`. El operador asume el riesgo residual de movimiento lateral **intra-organización** y debe utilizar el perfil **`multi-org-dedicated`** (`<app>_internal`) junto con roles mínimos dedicados en base de datos (`<org>_<servicio>`) para cargas de alto riesgo (p. ej. Overleaf o Nextcloud).
+
+---
+
+## 10. Resolución de Problemas Frecuentes (Troubleshooting)
+
+### Problema 1: `network stratum_dmz` o `stratum_egress` `not found`
+* **Causa:** No se han iniciado los prerequisitos de `stratum-core`.
+* **Solución:** Ejecute `stratum-core/scripts/init-core-networks.sh` y levante `stratum-core/dmz/`.
 
 ### Problema 2: `Pool overlaps with other one on this address space`
-* **Causa:** La subred declarada en `ORGANIZATION_SUBNET` (ej. `172.28.10.0/24`) ya está en uso por otra organización o por Docker.
-* **Solución:** Modifique la variable `ORGANIZATION_SUBNET` en su archivo `.env` por un segmento contiguo disponible (ej. `172.28.20.0/24`) y vuelva a ejecutar `docker compose up -d`.
+* **Causa:** La subred configurada en `TENANT_INGRESS_SUBNET` (ej. `172.31.10.0/28`) ya está asignada a otra organización o red Docker.
+* **Solución:** Cambie `TENANT_INGRESS_SUBNET` en `.env` por el siguiente bloque `/28` libre (ej. `172.31.10.16/28`) y vuelva a ejecutar `docker compose up -d`.
 
-### Problema 3: Error 502 Bad Gateway al acceder a una aplicación
-* **Causa:** El contenedor de la carga de trabajo no está unido a la red `stratum_<org>_internal` o su nombre de servicio difiere del configurado en Nginx.
-* **Solución:**
-  1. Verifique que ambos contenedores compartan la red:
-     ```bash
-     docker network inspect stratum_acme_internal
-     ```
-  2. Compruebe la resolución de nombres desde el router:
-     ```bash
-     docker compose exec stratum-org-acme-nginx getent hosts app-backend
-     ```
+### Problema 3: Error `403 Forbidden` al consultar `:80` desde `stratum_dmz` o `org_internal`
+* **Causa:** Comportamiento esperado por el invariante `CON-01`. Solo `cloudflared` dentro de `stratum_<org>_ingress` está autorizado en `:80`.
+
+### Problema 4: Error `502 Bad Gateway` en una aplicación
+* **Solución:** Confirme que la carga de trabajo está unida a `stratum_acme_internal` y resuelva el nombre con:
+  ```bash
+  docker compose exec nginx-org-boundary getent hosts app-backend
+  ```
 
 ---
 
-## 10. Comandos Rápidos de Referencia
+## 11. Comandos Rápidos de Referencia
 
 ```bash
-# Ver estado y consumo de recursos de la isla
+# Estado y consumo de recursos
 docker compose ps
-docker stats stratum-org-acme-nginx stratum-org-acme-redis --no-stream
+docker stats stratum-org-acme-nginx stratum-org-acme-valkey --no-stream
 
-# Ver registros en tiempo real del enrutador
-docker compose logs -f stratum-org-acme-nginx
+# Registros del enrutador y de Valkey
+docker compose logs -f nginx-org-boundary valkey
 
-# Recargar configuración Nginx
-docker compose exec stratum-org-acme-nginx nginx -t && \
-docker compose exec stratum-org-acme-nginx nginx -s reload
+# Validar y recargar Nginx sin caída
+docker compose exec nginx-org-boundary nginx -t -c /tmp/nginx.conf && \
+docker compose exec nginx-org-boundary nginx -s reload
 
-# Reiniciar la isla completa de forma segura
-docker compose down && docker compose up -d
+# Reiniciar la isla completa preservando perfiles
+docker compose --profile multi-org --profile cache down && \
+docker compose --profile multi-org --profile cache up -d
 ```

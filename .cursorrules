@@ -1,11 +1,18 @@
 # .cursorrules — Stratum-Org Rules for AI and IDE
 
 # 1. Architectural Guardrails
-- Workloads and Redis must NEVER be connected to `stratum_dmz`.
-- Only the frontier Nginx router is dual-homed.
-- Never publish host ports (`ports:` is forbidden).
-- Enforce `internal: true` on `stratum_${ORGANIZATION_NAME}_internal`.
+- Workloads, `valkey`, `postgres`, and `mongodb` must NEVER be connected to `stratum_dmz` or `stratum_${TENANT_ORG}_ingress`.
+- `cloudflared` (`tunnel`) must ONLY join `stratum_egress` (`external: true`) and `org_ingress` (`internal: true`); never use `gateway_internal`.
+- Every service in `docker-compose.yml` MUST declare an explicit `profiles:` list (`multi-org`, `cache`, `tunnel`, `relational`, `document`, `dedicated-db`). Never reintroduce legacy `all`.
+- Zero Public Ports: `ports:` is forbidden in `stratum-org` (never publish on `0.0.0.0`, `::`, or host interfaces).
+- Enforce `internal: true` and `enable_ipv6: false` on `stratum_${TENANT_ORG}_ingress` and `stratum_${TENANT_ORG}_internal`.
+- Enforce `allow ${TENANT_INGRESS_SUBNET}; deny all;` in `nginx/nginx.conf.template` HTTP (`try_files` precontent ordering; `127.0.0.1` loopback `/healthz`) and deny `${STRATUM_DMZ_SUBNET}`/`${TENANT_INGRESS_SUBNET}` in `stream {}`.
+- Cache engine MUST use `valkey/valkey:8.1-alpine` (BSD-3-Clause, `user: "999:1000"`, `--aclfile /tmp/users.acl`, `REDISCLI_AUTH` healthcheck, `read_only: true`, `cap_drop: [ALL]`). Never use `:latest` image tags.
+- Describe isolation accurately as Linux kernel network namespaces + `DOCKER-USER` (never "physical isolation"), document Shared Responsibility inside `stratum_${TENANT_ORG}_internal`, and keep `THIRD-PARTY-NOTICES.md` current (MongoDB SSPL v1 notice).
 
 # 2. Metadata & Licensing
 - License: Apache License, Version 2.0 (Apache-2.0).
-- Author: Sandra Gabriela Puerto Torres / Isora Cloud Group.
+- Author & Copyright: Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group.
+- AI Attribution: Google Antigravity AI · DeepSeek.
+- Canonical URLs: https://stratum.isora.com.co and https://sandrapuerto.com.
+- Motto: "Aislamiento por diseño, no por disciplina".
