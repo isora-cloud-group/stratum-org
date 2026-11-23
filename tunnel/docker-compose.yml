@@ -1,0 +1,89 @@
+# ============================================================================
+# STRATUM-CORE — Organization Sovereign Tunnel Agent (Bay Producer)
+# Repository: stratum-org (tunnel sub-project)
+# Isolation by design, not by discipline.
+# ============================================================================
+# Isolated Compose project per organization so `cloudflared` restarts or
+# upgrades remain decoupled from the org router and Central NPM bay bindings.
+# Connects ONLY to `stratum_tunnel` (enable_icc=false, DOCKER-USER filtered)
+# and creates the org bay `stratum_${TENANT_ORG}_ingress` (internal: true).
+# ============================================================================
+
+x-defaults: &defaults
+  restart: always
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+      compress: "true"
+
+name: stratum-tunnel-${TENANT_ORG:?TENANT_ORG must be set in .env}
+
+services:
+  cloudflared:
+    <<: *defaults
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared}:${CLOUDFLARED_VERSION:-2026.2.0}
+    container_name: stratum-tunnel-${TENANT_ORG:?TENANT_ORG must be set in .env}
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:0", "run"]
+    init: true
+    user: "65532:65532"
+    read_only: true
+
+    environment:
+      TZ: ${TZ:-America/Bogota}
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:?CF_TUNNEL_TOKEN must be set in .env}
+      TUNNEL_MANAGEMENT_DIAGNOSTICS: "false"
+
+    tmpfs:
+      - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
+
+    networks:
+      stratum_tunnel:
+      org_ingress:
+        aliases:
+          - cloudflared
+          - tunnel-agent
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    pids_limit: 50
+    mem_limit: 128m
+    memswap_limit: 128m
+
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+          pids: 50
+
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.component: "organization-tunnel"
+      com.stratum-core.revision: "3.1.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "${TENANT_ORG}"
+      stratum.role: "tunnel-agent"
+
+networks:
+  stratum_tunnel:
+    name: ${STRATUM_TUNNEL_NETWORK:-stratum_tunnel}
+    external: true
+
+  org_ingress:
+    name: ${TENANT_INGRESS_NETWORK:-stratum_${TENANT_ORG}_ingress}
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    labels:
+      stratum.org: "${TENANT_ORG}"
+      stratum.role: "bay"
+      com.stratum-core.managed-by: "stratum-org-tunnel"

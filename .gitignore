@@ -19,3 +19,8 @@ logs/
 # Operating System files
 .DS_Store
 Thumbs.db
+
+# Audit reports & Python bytecode (gitignored locally)
+AUDITORIA*.md
+__pycache__/
+*.py[cod]

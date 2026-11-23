@@ -6,30 +6,12 @@
 #
 # Component ......... organization-boundary-client
 # Function .......... Layer 7 Reverse Proxy & Layer 4 DB Egress Demultiplexer
-#                     accepting HTTP strictly from `org_ingress`
-#                     (${TENANT_INGRESS_SUBNET}), routing to internal tenant
-#                     workloads on `stratum_${TENANT_ORG}_internal`, and
-#                     forwarding L4 DB streams to `stratum-database-core` over
-#                     `stratum_dmz`.
+#                     binding HTTP strictly to ${ROUTER_DMZ_IP}:80 (allowlist
+#                     ${NPM_DMZ_IP}) and L4 stream forwarding strictly to
+#                     ${ROUTER_ORG_IP}:5432/:27017 (`stratum-database-core`).
 # Artifact .......... nginx.conf.template (rendered via envsubst to /tmp/nginx.conf)
-# Revision .......... 3.0.0
+# Revision .......... 3.1.0
 # Status ............ Production
-#
-# ----------------------------------------------------------------------------
-# 1. ZERO-TRUST ARCHITECTURAL INVARIANTS (CON-01)
-# ----------------------------------------------------------------------------
-# - Tri-Zone Unidirectional Boundary:
-#     * Interface 1 (`org_ingress`, internal:true): Receives HTTP from this org's
-#       sovereign `cloudflared` (`allow ${TENANT_INGRESS_SUBNET}; deny all;`).
-#     * Interface 2 (`org_internal`, internal:true): Dispatches HTTP to org
-#       workloads and accepts L4 DB connections (:5432, :27017) from workloads.
-#     * Interface 3 (`stratum_dmz`, internal:true): L4 egress ONLY toward
-#       `stratum-database-core`. HTTP :80 and L4 :5432/:27017 deny `${STRATUM_DMZ_SUBNET}`.
-# - Zero Public Ports:
-#     * Publishes 0 ports to the physical host. Reached only via Docker networks.
-# - Dynamic Service Discovery:
-#     * Utilizes Docker Embedded DNS (`127.0.0.11`) with short TTL (10s) to
-#       resolve container IPs without requiring Nginx reloads on updates.
 # ============================================================================
 
 user nginx;
@@ -49,11 +31,12 @@ http {
     include       /etc/nginx/mime.types;
     default_type  application/octet-stream;
 
-    # Unidirectional Ingress Barrier (CON-01):
-    # Only the organization's sovereign ingress anteroom (`org_ingress`) may
-    # reach HTTP :80 (including modular vhosts in /etc/nginx/conf.d/*.conf).
-    # Probes from `stratum_dmz` or `org_internal` are rejected with 403 Forbidden.
-    allow ${TENANT_INGRESS_SUBNET};
+    # Unidirectional HTTP Ingress Barrier:
+    # Accept requests strictly from Central NPM (NPM_DMZ_IP) inside stratum_dmz
+    # (and 127.0.0.1 for local healthcheck probe). Peer org routers and unknown
+    # DMZ clients receive 403 Forbidden; org_internal does not listen on :80.
+    allow 127.0.0.1;
+    allow ${NPM_DMZ_IP};
     deny all;
 
     # Performance Optimizations
@@ -99,7 +82,7 @@ http {
         '' close;
     }
 
-    # Forwarded Protocol Mapping (Preserves upstream HTTPS offloading from Cloudflare)
+    # Forwarded Protocol Mapping (Preserves upstream HTTPS offloading from Cloudflare/NPM)
     map $http_x_forwarded_proto $forwarded_proto {
         default $http_x_forwarded_proto;
         ''      $scheme;
@@ -110,19 +93,18 @@ http {
     resolver_timeout 5s;
 
     # ------------------------------------------------------------------------
-    # Default Fallback Server (Catch-All & Local Healthcheck)
+    # Default Fallback Server (Catch-All on ROUTER_DMZ_IP & Loopback Healthz)
     # ------------------------------------------------------------------------
     server {
-        listen 80 default_server;
+        listen ${ROUTER_DMZ_IP}:80 default_server;
+        listen 127.0.0.1:80 default_server;
         server_name _;
 
-        # Enforce tenant ingress subnet explicitly on the catch-all server
-        allow ${TENANT_INGRESS_SUBNET};
+        allow 127.0.0.1;
+        allow ${NPM_DMZ_IP};
         deny all;
 
         # Local Liveness & Readiness Probe (Container loopback only)
-        # Note: `try_files` runs in precontent phase AFTER `allow`/`deny` (access phase),
-        # whereas `return` in location runs in rewrite phase BEFORE `allow`/`deny`.
         location = /healthz {
             allow 127.0.0.1;
             deny all;
@@ -152,27 +134,25 @@ http {
     }
 
     # ------------------------------------------------------------------------
-    # Modular Workload Route Configurations
+    # Modular Workload Route Configurations (use `include /tmp/stratum_http_listen.conf;`)
     # ------------------------------------------------------------------------
     include /etc/nginx/conf.d/*.conf;
 }
 
 # ----------------------------------------------------------------------------
 # Sovereign Organization Egress Boundary (Layer 4 TCP Stream Forwarder)
-# Mediates internal workload persistence traffic across the boundary to
-# `stratum-database-core` in `stratum_dmz`.
-# Blocks inbound L4 access from `stratum_dmz` and `org_ingress` (`ngx_stream_access_module`).
+# Listens strictly on ROUTER_ORG_IP inside org_internal (`internal: true`) and
+# forwards TCP streams across stratum_dmz toward `stratum-database-core`.
 # ----------------------------------------------------------------------------
 stream {
     resolver 127.0.0.11 valid=10s ipv6=off;
 
     deny ${STRATUM_DMZ_SUBNET};
-    deny ${TENANT_INGRESS_SUBNET};
     allow all;
 
     # 1. MongoDB Document Persistence Egress Forwarder
     server {
-        listen 27017;
+        listen ${ROUTER_ORG_IP}:27017;
         set $upstream_mongo stratum-database-core:27017;
         proxy_pass $upstream_mongo;
         proxy_connect_timeout 5s;
@@ -182,7 +162,7 @@ stream {
 
     # 2. PostgreSQL Relational Persistence Egress Forwarder
     server {
-        listen 5432;
+        listen ${ROUTER_ORG_IP}:5432;
         set $upstream_postgres stratum-database-core:5432;
         proxy_pass $upstream_postgres;
         proxy_connect_timeout 5s;

@@ -13,9 +13,6 @@ concurrency:
 
 jobs:
 
-  # --------------------------------------------------------------------------
-  # 1. Workflow Linting & Secret Scanning
-  # --------------------------------------------------------------------------
   lint-and-secrets:
     name: Workflow Linting & Secret Scanning
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -33,107 +30,95 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
 
-  # --------------------------------------------------------------------------
-  # 2. Multi-Profile Compose Specification & Variable Enforcement Validation
-  # --------------------------------------------------------------------------
   validate-compose:
-    name: Docker Compose Multi-Profile & Variable Validation
+    name: Compose Specification & Variable Validation
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Prepare Temporary Environment File
-        run: cp .env.example .env.ci
-
-      - name: Validate All Explicit Operational Profiles
+      - name: Validate Root Organization Compose & tunnel/ Sub-Project
         run: |
-          docker compose --env-file .env.ci --profile multi-org config --quiet
-          docker compose --env-file .env.ci --profile cache config --quiet
-          docker compose --env-file .env.ci --profile tunnel config --quiet
-          docker compose --env-file .env.ci --profile relational config --quiet
-          docker compose --env-file .env.ci --profile document config --quiet
-          docker compose --env-file .env.ci --profile dedicated-db config --quiet
-          docker compose --env-file .env.ci --profile multi-org --profile cache --profile tunnel --profile dedicated-db config --quiet
+          cp .env.example .env.ci
+          docker compose --env-file .env.ci config --quiet
+          rm -f .env.ci
 
-      - name: Verify Zero Unprofiled Services & Legacy Profile Removal
+          cd tunnel
+          cp .env.example .env.ci
+          docker compose --env-file .env.ci config --quiet
+          rm -f .env.ci
+
+      - name: Verify Retired Legacy Services & Profiles Are Absent
         run: |
-          cp .env.example .env.empty
-          sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' .env.empty
-          UNPROFILED=$(docker compose --env-file .env.empty config --services)
-          rm -f .env.empty
-          if [ -n "$UNPROFILED" ]; then
-            echo "Error: Services found without explicit 'profiles:' attribute: $UNPROFILED"
-            exit 1
-          fi
-          if grep -qE '^\s*-\s*all\s*$' docker-compose.yml; then
-            echo "Error: Legacy profile 'all' must not exist in docker-compose.yml!"
+          for legacy in 'postgres:' 'mongodb:' 'cloudflared:'; do
+            if grep -qE "^  ${legacy}" docker-compose.yml; then
+              echo "Error: Legacy service '${legacy}' must not exist in root docker-compose.yml!"
+              exit 1
+            fi
+          done
+          if grep -qE '^\s*-\s*(all|multi-org|relational|document|dedicated-db|tunnel|cache)\s*$' docker-compose.yml tunnel/docker-compose.yml; then
+            echo "Error: Retired profile detected in Compose files!"
             exit 1
           fi
 
-      - name: Verify Dynamic Network & DB Naming from TENANT_ORG
+      - name: Verify Dynamic Network Naming from TENANT_ORG
         run: |
+          cp .env.example .env.ci
           sed -i 's/^TENANT_ORG=.*/TENANT_ORG=acme/' .env.ci
-          RENDERED=$(docker compose --env-file .env.ci --profile multi-org --profile cache --profile relational config)
-          echo "$RENDERED" | grep -q "name: stratum_acme_ingress" || {
-            echo "Error: org_ingress network did not dynamically expand to stratum_acme_ingress!"
+          RENDERED_ORG=$(docker compose --env-file .env.ci config)
+          echo "$RENDERED_ORG" | grep -q "name: stratum_acme_internal" || {
+            echo "Error: org_internal network did not expand to stratum_acme_internal!"
             exit 1
           }
-          echo "$RENDERED" | grep -q "name: stratum_acme_internal" || {
-            echo "Error: org_internal network did not dynamically expand to stratum_acme_internal!"
-            exit 1
-          }
-          echo "$RENDERED" | grep -q "POSTGRES_DB: acme_main" || {
-            echo "Error: POSTGRES_DB did not dynamically expand to acme_main!"
-            exit 1
-          }
+          rm -f .env.ci
 
-      - name: Verify Required Variable Enforcement (TENANT_ORG, Secrets & Tunnel Token)
+          cd tunnel
+          cp .env.example .env.ci
+          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=acme/' .env.ci
+          RENDERED_TUN=$(docker compose --env-file .env.ci config)
+          echo "$RENDERED_TUN" | grep -q "name: stratum_acme_ingress" || {
+            echo "Error: org_ingress bay did not expand to stratum_acme_ingress!"
+            exit 1
+          }
+          rm -f .env.ci
+
+      - name: Verify Required Variable Enforcement
         run: |
           cp .env.example .env.ci
           sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env.ci
-          if docker compose --env-file .env.ci --profile multi-org config >/dev/null 2>&1; then
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
             echo "Error: Compose succeeded when TENANT_ORG was empty!"
             rm -f .env.ci
             exit 1
           fi
 
           cp .env.example .env.ci
-          sed -i 's/^VALKEY_PASSWORD=.*/VALKEY_PASSWORD=/' .env.ci
-          if docker compose --env-file .env.ci --profile cache config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when VALKEY_PASSWORD was empty!"
+          sed -i 's/^NPM_DMZ_IP=.*/NPM_DMZ_IP=/' .env.ci
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
+            echo "Error: Compose succeeded when NPM_DMZ_IP was empty!"
             rm -f .env.ci
             exit 1
           fi
 
           cp .env.example .env.ci
-          sed -i 's/^CF_TUNNEL_TOKEN=.*/CF_TUNNEL_TOKEN=/' .env.ci
-          if docker compose --env-file .env.ci --profile tunnel config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when CF_TUNNEL_TOKEN was empty!"
-            rm -f .env.ci
-            exit 1
-          fi
-
-          cp .env.example .env.ci
-          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=/' .env.ci
-          if docker compose --env-file .env.ci --profile relational config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when POSTGRES_PASSWORD was empty!"
-            rm -f .env.ci
-            exit 1
-          fi
-
-          cp .env.example .env.ci
-          sed -i 's/^MONGO_ROOT_PASSWORD=.*/MONGO_ROOT_PASSWORD=/' .env.ci
-          if docker compose --env-file .env.ci --profile document config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when MONGO_ROOT_PASSWORD was empty!"
+          sed -i 's/^VALKEY_HEALTHCHECK_PASSWORD=.*/VALKEY_HEALTHCHECK_PASSWORD=/' .env.ci
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
+            echo "Error: Compose succeeded when VALKEY_HEALTHCHECK_PASSWORD was empty!"
             rm -f .env.ci
             exit 1
           fi
           rm -f .env.ci
 
-  # --------------------------------------------------------------------------
-  # 3. Security, Image Vulnerability & Nginx Config Audit
-  # --------------------------------------------------------------------------
+          cd tunnel
+          cp .env.example .env.ci
+          sed -i 's/^CF_TUNNEL_TOKEN=.*/CF_TUNNEL_TOKEN=/' .env.ci
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
+            echo "Error: tunnel compose succeeded when CF_TUNNEL_TOKEN was empty!"
+            rm -f .env.ci
+            exit 1
+          fi
+          rm -f .env.ci
+
   security-audit:
     name: Security, Image Vulnerability & Nginx Audit
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -148,89 +133,78 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Zero Public Ports Invariant
+      - name: Verify Zero Public Ports & Internal Networks
         run: |
-          if grep -E '^\s*ports:' docker-compose.yml; then
-            echo "Error: Host ports directive found in docker-compose.yml!"
+          if grep -E '^\s*ports:' docker-compose.yml tunnel/docker-compose.yml; then
+            echo "Error: Host ports directive found!"
             exit 1
           fi
-
-      - name: "Verify Blind Internal Networks (internal: true) & No gateway_internal"
-        run: |
-          INT_COUNT=$(grep -c 'internal: true' docker-compose.yml || true)
-          [ "$INT_COUNT" -ge 2 ] || {
-            echo "Error: Expected internal: true on both org_ingress and org_internal!"
-            exit 1
-          }
-          if grep -q 'gateway_internal' docker-compose.yml; then
-            echo "Error: Legacy gateway_internal network reference found in docker-compose.yml!"
-            exit 1
-          fi
+          grep -q 'internal: true' docker-compose.yml
+          grep -q 'internal: true' tunnel/docker-compose.yml
+          grep -q 'stratum.role: "bay"' tunnel/docker-compose.yml
 
       - name: Verify Per-Service Hardening & Pinned Image Tags
         run: |
-          RENDERED=$(docker compose --env-file .env.example --profile multi-org --profile cache --profile tunnel --profile dedicated-db config)
-          if echo "$RENDERED" | grep -E '^\s*image:.*:latest(\s|$)'; then
-            echo "Error: Disallowed ':latest' image tag detected in rendered compose!"
-            exit 1
-          fi
-          for svc in cloudflared nginx-org-boundary valkey postgres mongodb; do
-            BLOCK=$(echo "$RENDERED" | awk "/^  ${svc}:/{flag=1;next}/^(  )?[a-z0-9_-]+:/{flag=0}flag")
-            echo "$BLOCK" | grep -q 'read_only: true' || { echo "Error: ${svc} missing read_only: true"; exit 1; }
-            echo "$BLOCK" | grep -q 'no-new-privileges:true' || { echo "Error: ${svc} missing no-new-privileges:true"; exit 1; }
-            echo "$BLOCK" | grep -q -- '- ALL' || { echo "Error: ${svc} missing cap_drop: [ALL]"; exit 1; }
+          RENDERED=$(docker compose --env-file .env.example config)
+          RENDERED_TUN=$(docker compose --project-directory tunnel --env-file tunnel/.env.example -f tunnel/docker-compose.yml config)
+          for text in "$RENDERED" "$RENDERED_TUN"; do
+            if echo "$text" | grep -E '^\s*image:.*:latest(\s|$)'; then
+              echo "Error: Disallowed ':latest' image tag detected!"
+              exit 1
+            fi
           done
+          for svc in nginx-org-boundary valkey; do
+            BLOCK=$(echo "$RENDERED" | awk "/^  ${svc}:/{flag=1;next}/^(  )?[a-z0-9_-]+:/{flag=0}flag")
+            echo "$BLOCK" | grep -q 'read_only: true'
+            echo "$BLOCK" | grep -q 'no-new-privileges:true'
+            echo "$BLOCK" | grep -q -- '- ALL'
+          done
+          echo "$RENDERED_TUN" | grep -q 'read_only: true'
+          echo "$RENDERED_TUN" | grep -q 'no-new-privileges:true'
+          echo "$RENDERED_TUN" | grep -q -- '- ALL'
 
       - name: Render & Test Nginx Boundary Configuration Template
         run: |
           docker run --rm \
-            -e TENANT_INGRESS_SUBNET=172.31.10.0/28 \
-            -e STRATUM_DMZ_SUBNET=172.16.0.0/24 \
+            -e NPM_DMZ_IP=10.201.0.10 \
+            -e STRATUM_DMZ_SUBNET=10.201.0.0/26 \
+            -e ROUTER_DMZ_IP=127.0.0.2 \
+            -e ROUTER_ORG_IP=127.0.0.2 \
             -v "$PWD/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
             -v "$PWD/nginx/conf.d:/etc/nginx/conf.d:ro" \
-            nginx:1.28-alpine /bin/sh -c 'envsubst "\$TENANT_INGRESS_SUBNET \$STRATUM_DMZ_SUBNET" < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && nginx -t -c /tmp/nginx.conf'
+            --entrypoint /bin/sh \
+            nginx:1.28-alpine -c "envsubst '\$NPM_DMZ_IP \$STRATUM_DMZ_SUBNET \$ROUTER_DMZ_IP \$ROUTER_ORG_IP' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && nginx -t -c /tmp/nginx.conf"
 
       - name: Vulnerability Scan on Pinned Images (Trivy)
         run: |
           docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress valkey/valkey:8.1-alpine
           docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress nginx:1.28-alpine
           docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress cloudflare/cloudflared:2026.2.0
-          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress postgres:16-alpine
-          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress mongo:8.0
 
-  # --------------------------------------------------------------------------
-  # 4. Isolated Runtime Smoke Test (Boundary + Valkey 8.1 ACL + org_ingress)
-  # --------------------------------------------------------------------------
   docker-smoke-test:
-    name: Isolated Boundary Router, Ingress ACL & Valkey 8.1 Smoke Test
+    name: Live Router Bind, DMZ Allowlist & Valkey 8.1 ACL Smoke Test
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [lint-and-secrets, validate-compose, security-audit]
     env:
       SMOKE_ORG: cismoke${{ github.run_id }}
       STRATUM_DMZ_NETWORK: stratum_ci_dmz_${{ github.run_id }}
-      STRATUM_DMZ_SUBNET: 172.29.250.0/24
-      STRATUM_EGRESS_NETWORK: stratum_ci_egress_${{ github.run_id }}
-      TENANT_INGRESS_SUBNET: 172.31.250.0/28
+      STRATUM_DMZ_SUBNET: 10.202.0.0/26
+      NPM_DMZ_IP: 10.202.0.10
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Provision Isolated Ephemeral Networks
+      - name: Provision Isolated Ephemeral DMZ & Launch Organization Island
         run: |
-          docker network inspect "$STRATUM_DMZ_NETWORK" >/dev/null 2>&1 || docker network create --internal --subnet "$STRATUM_DMZ_SUBNET" "$STRATUM_DMZ_NETWORK"
-          docker network inspect "$STRATUM_EGRESS_NETWORK" >/dev/null 2>&1 || docker network create --opt "com.docker.network.bridge.enable_icc=false" "$STRATUM_EGRESS_NETWORK"
-
-      - name: Launch Isolated Organization Island (multi-org + cache)
-        run: |
+          docker network create --internal --subnet "$STRATUM_DMZ_SUBNET" --ip-range 10.202.0.32/27 "$STRATUM_DMZ_NETWORK"
           cp .env.example .env.smoke
           sed -i "s/^TENANT_ORG=.*/TENANT_ORG=${SMOKE_ORG}/" .env.smoke
           sed -i "s/^STRATUM_DMZ_NETWORK=.*/STRATUM_DMZ_NETWORK=${STRATUM_DMZ_NETWORK}/" .env.smoke
           sed -i "s|^STRATUM_DMZ_SUBNET=.*|STRATUM_DMZ_SUBNET=${STRATUM_DMZ_SUBNET}|" .env.smoke
-          sed -i "s/^STRATUM_EGRESS_NETWORK=.*/STRATUM_EGRESS_NETWORK=${STRATUM_EGRESS_NETWORK}/" .env.smoke
-          sed -i "s|^TENANT_INGRESS_SUBNET=.*|TENANT_INGRESS_SUBNET=${TENANT_INGRESS_SUBNET}|" .env.smoke
-          docker compose --env-file .env.smoke -p "stratum-org-${SMOKE_ORG}" --profile multi-org --profile cache up -d
+          sed -i "s/^NPM_DMZ_IP=.*/NPM_DMZ_IP=${NPM_DMZ_IP}/" .env.smoke
+          docker compose --env-file .env.smoke -p "stratum-org-${SMOKE_ORG}" up -d
 
-      - name: Wait for Boundary Nginx & Sovereign Valkey Healthchecks
+      - name: Wait for Boundary Nginx & Valkey Healthchecks
         run: |
           NGINX_C="stratum-org-${SMOKE_ORG}-nginx"
           VALKEY_C="stratum-org-${SMOKE_ORG}-valkey"
@@ -241,54 +215,43 @@ jobs:
               echo "Both $NGINX_C and $VALKEY_C are healthy!"
               break
             fi
-            if [ "$i" -eq 30 ]; then
-              echo "Timeout waiting for containers to become healthy ($N_STATUS / $V_STATUS)"
-              docker compose --env-file .env.smoke -p "stratum-org-${SMOKE_ORG}" --profile multi-org --profile cache logs
-              exit 1
-            fi
+            [ "$i" -lt 30 ] || { echo "Timeout ($N_STATUS / $V_STATUS)"; exit 1; }
             sleep 1
           done
 
-      - name: Verify Ingress Isolation (CON-01), Reload & Valkey 8.1 ACLs
+      - name: Verify Strict Router Listeners, NPM Allowlist & Valkey ACLs
         run: |
           NGINX_C="stratum-org-${SMOKE_ORG}-nginx"
           VALKEY_C="stratum-org-${SMOKE_ORG}-valkey"
-          ING_NET="stratum_${SMOKE_ORG}_ingress"
           INT_NET="stratum_${SMOKE_ORG}_internal"
 
-          # 1. Verify internal: true on both org_ingress and org_internal
-          [ "$(docker network inspect "$ING_NET" --format '{{.Internal}}')" = "true" ]
-          [ "$(docker network inspect "$INT_NET" --format '{{.Internal}}')" = "true" ]
+          ROUTER_DMZ_IP=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${STRATUM_DMZ_NETWORK}\").IPAddress}}" "$NGINX_C")
 
-          # 2. Verify local /healthz & zero-downtime reload under read_only: true
-          HZ=$(docker exec "$NGINX_C" curl -fsS http://127.0.0.1:80/healthz)
-          [ "$HZ" = "stratum-org-boundary-healthy" ]
-          docker exec "$NGINX_C" nginx -t -c /tmp/nginx.conf
-          docker exec "$NGINX_C" nginx -s reload
+          # 1. Verify HTTP works from NPM_DMZ_IP (404 catch-all) and rejects unauthorized DMZ IP (403)
+          CODE_NPM=$(docker run --rm --network "$STRATUM_DMZ_NETWORK" --ip "$NPM_DMZ_IP" curlimages/curl:8.11.0 -s -o /dev/null -w "%{http_code}" "http://${ROUTER_DMZ_IP}/")
+          [ "$CODE_NPM" = "404" ] || { echo "Expected 404 from NPM_DMZ_IP, got $CODE_NPM"; exit 1; }
 
-          # 3. Verify CON-01 HTTP barrier: 403 from DMZ and org_internal, 404 (allowed) from org_ingress
-          CODE_DMZ=$(docker run --rm --network "$STRATUM_DMZ_NETWORK" --entrypoint curl nginx:1.28-alpine -s -o /dev/null -w "%{http_code}" "http://${NGINX_C}:80/")
-          [ "$CODE_DMZ" = "403" ] || { echo "Expected 403 from DMZ, got $CODE_DMZ"; exit 1; }
-          CODE_INT=$(docker run --rm --network "$INT_NET" --entrypoint curl nginx:1.28-alpine -s -o /dev/null -w "%{http_code}" "http://${NGINX_C}:80/")
-          [ "$CODE_INT" = "403" ] || { echo "Expected 403 from org_internal, got $CODE_INT"; exit 1; }
-          CODE_ING=$(docker run --rm --network "$ING_NET" --entrypoint curl nginx:1.28-alpine -s -o /dev/null -w "%{http_code}" "http://${NGINX_C}:80/")
-          [ "$CODE_ING" = "404" ] || { echo "Expected 404 (catch-all reached) from org_ingress, got $CODE_ING"; exit 1; }
-          CODE_DMZ_HZ=$(docker run --rm --network "$STRATUM_DMZ_NETWORK" --entrypoint curl nginx:1.28-alpine -s -o /dev/null -w "%{http_code}" "http://${NGINX_C}:80/healthz")
-          [ "$CODE_DMZ_HZ" = "403" ] || { echo "Expected 403 on /healthz from DMZ, got $CODE_DMZ_HZ"; exit 1; }
-          CODE_INT_HZ=$(docker run --rm --network "$INT_NET" --entrypoint curl nginx:1.28-alpine -s -o /dev/null -w "%{http_code}" "http://${NGINX_C}:80/healthz")
-          [ "$CODE_INT_HZ" = "403" ] || { echo "Expected 403 on /healthz from org_internal, got $CODE_INT_HZ"; exit 1; }
+          CODE_OTHER=$(docker run --rm --network "$STRATUM_DMZ_NETWORK" --ip 10.202.0.25 curlimages/curl:8.11.0 -s -o /dev/null -w "%{http_code}" "http://${ROUTER_DMZ_IP}/")
+          [ "$CODE_OTHER" = "403" ] || { echo "Expected 403 from rogue DMZ IP, got $CODE_OTHER"; exit 1; }
 
-          # 4. Verify Valkey ping, ACL restrictions, and non-exposure of password in argv
-          PONG=$(docker exec "$VALKEY_C" sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli ping')
+          # 2. Verify HTTP :80 does not listen on org_internal
+          if docker run --rm --network "$INT_NET" curlimages/curl:8.11.0 -s --max-time 2 "http://${NGINX_C}:80/" >/dev/null 2>&1; then
+            echo "Error: org_internal could connect to HTTP :80!"
+            exit 1
+          fi
+
+          # 3. Verify Valkey healthcheck -@all +ping & disabled default user
+          HC_PASS=$(grep '^VALKEY_HEALTHCHECK_PASSWORD=' .env.smoke | cut -d= -f2-)
+          PONG=$(docker exec "$VALKEY_C" valkey-cli --user healthcheck --no-auth-warning -a "$HC_PASS" ping)
           [ "$PONG" = "PONG" ]
-          CFG=$(docker exec "$VALKEY_C" sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli CONFIG GET maxmemory' 2>&1 || true)
-          echo "$CFG" | grep -qiE "NOPERM|no permissions" || { echo "Expected CONFIG command to be blocked by ACL, got: $CFG"; exit 1; }
-          MOD=$(docker exec "$VALKEY_C" sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli MODULE LIST' 2>&1 || true)
-          echo "$MOD" | grep -qiE "NOPERM|no permissions" || { echo "Expected MODULE command to be blocked by ACL, got: $MOD"; exit 1; }
+          NO_CFG=$(docker exec "$VALKEY_C" valkey-cli --user healthcheck --no-auth-warning -a "$HC_PASS" CONFIG GET maxmemory 2>&1 || true)
+          echo "$NO_CFG" | grep -qiE "NOPERM|no permissions" || { echo "Expected NOPERM on CONFIG, got $NO_CFG"; exit 1; }
+          NO_DEF=$(docker exec "$VALKEY_C" valkey-cli ping 2>&1 || true)
+          echo "$NO_DEF" | grep -qiE "NOAUTH|WRONGPASS|NOPERM" || { echo "Expected unauthenticated default ping rejected, got $NO_DEF"; exit 1; }
 
       - name: Teardown Isolated Smoke Stack
         if: always()
         run: |
-          docker compose --env-file .env.smoke -p "stratum-org-${SMOKE_ORG}" --profile multi-org --profile cache down -v || true
+          docker compose --env-file .env.smoke -p "stratum-org-${SMOKE_ORG}" down -v || true
           rm -f .env.smoke
-          docker network rm "$STRATUM_DMZ_NETWORK" "$STRATUM_EGRESS_NETWORK" 2>/dev/null || true
+          docker network rm "$STRATUM_DMZ_NETWORK" 2>/dev/null || true
