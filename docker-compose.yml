@@ -186,9 +186,16 @@ services:
         umask 077
         ACL_FILE="/data/users.acl"
         TMP_ACL="/data/users.acl.tmp"
+        RELOAD_TOKEN_FILE="/data/.acl_reload_token"
+        if [ ! -s "$$RELOAD_TOKEN_FILE" ]; then
+          dd if=/dev/urandom bs=48 count=1 2>/dev/null | base64 | LC_ALL=C tr -dc 'a-zA-Z0-9' | head -c 48 > "$$RELOAD_TOKEN_FILE"
+          chmod 600 "$$RELOAD_TOKEN_FILE"
+        fi
+        ACL_RELOAD_TOKEN="$$(cat "$$RELOAD_TOKEN_FILE")"
         {
           printf 'user default off\n'
           printf 'user healthcheck on >%s -@all +ping\n' "$$VALKEY_HEALTHCHECK_PASSWORD"
+          printf 'user stratum_acl on >%s -@all +acl|load +ping\n' "$$ACL_RELOAD_TOKEN"
           if [ -f "$$ACL_FILE" ]; then
             grep -E "^user $${TENANT_ORG}_[a-z0-9_-]+ " "$$ACL_FILE" || true
           fi
