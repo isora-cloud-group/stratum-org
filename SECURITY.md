@@ -3,7 +3,7 @@
 **Repository:** `stratum-org`  
 **Security Operations:** security@isora.com.co  
 **General Contact:** contact@isora.com.co  
-**Revision:** 3.0.0  
+**Revision:** 3.1.0  
 **Status:** Production  
 
 ---
@@ -14,9 +14,10 @@ Security updates are provided for the following active revisions:
 
 | Component | Supported Revision | Status |
 |---|---|---|
-| `organization-island` | 3.0.x | :white_check_mark: Active / Supported |
-| Platform Baseline | 3.0.x | :white_check_mark: Supported |
-| Older releases | < 2.0 | :x: Unsupported |
+| `organization-island` (`nginx-org-boundary` + `valkey`) | 3.1.x | :white_check_mark: Active / Supported |
+| `organization-tunnel` (`tunnel/`) | 3.1.x | :white_check_mark: Active / Supported |
+| Platform Baseline | 3.1.x | :white_check_mark: Supported |
+| Older releases (`< 3.1`, embedded Postgres/Mongo, legacy profiles) | < 3.1 | :x: Retired / Unsupported |
 
 ---
 
@@ -30,9 +31,9 @@ To report a vulnerability, send an email to:
 
 Include the following information in the report:
 
-1. **Type of vulnerability:** (e.g., cross-tenant network leakage, ingress barrier bypass, L4 stream exposure, capability escalation, credential leak in process args).
-2. **Affected component:** Specify `cloudflared`, `nginx-org-boundary`, `nginx.conf.template`, `valkey`, `postgres`, `mongodb`, or `docker-compose.yml`.
-3. **Affected revision:** Declare the revision number (e.g., 3.0.0).
+1. **Type of vulnerability:** (e.g., cross-tenant network leakage, router IP listener/allowlist bypass, L4 stream exposure, Valkey ACL bypass, capability escalation, credential leak in process args).
+2. **Affected component:** Specify `tunnel/`, `nginx-org-boundary`, `nginx.conf.template`, `valkey`, or `docker-compose.yml`.
+3. **Affected revision:** Declare the revision number (e.g., 3.1.0).
 4. **Description:** Precise description of the vulnerability.
 5. **Reproduction steps:** Minimal, reproducible sequence of actions.
 6. **Impact assessment:** Evaluation of potential multi-tenant compromise.
@@ -62,21 +63,23 @@ Include the following information in the report:
 
 ---
 
-## 5. Scope
+## 5. Scope & Explicitly Accepted Residual Risks
 
 ### 5.1 In scope
 
-- Multi-tenant boundary leaks between `stratum_egress`, `stratum_${TENANT_ORG}_ingress`, `stratum_dmz`, and `stratum_${TENANT_ORG}_internal`.
-- Bypasses of the unidirectional HTTP barrier (`allow ${TENANT_INGRESS_SUBNET}; deny all;`) or `stream {}` access controls in `nginx/nginx.conf.template`.
-- Weaknesses in Valkey 8.1 `--aclfile` command restrictions (`CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`, `ACL`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`), PostgreSQL `scram-sha-256` enforcement, or credential exposure in container argv.
-- Unprofiled services bypassing explicit Compose profile gating, or any host port bindings (`0.0.0.0` / `::` / host `ports:`).
+- Multi-tenant boundary leaks between `stratum_tunnel`, `stratum_${TENANT_ORG}_ingress` (bay), `stratum_dmz`, and `stratum_${TENANT_ORG}_internal`.
+- Bypasses of router HTTP listener binding (`listen ${ROUTER_DMZ_IP}:80`), `allow ${NPM_DMZ_IP}; deny all;`, `/healthz` loopback restriction, or `stream {}` `ROUTER_ORG_IP` binding in `nginx/nginx.conf.template`.
+- Weaknesses in Valkey 8.1 `/data/users.acl` (`user default off`, `-@all +ping` ordering on `healthcheck`, or `~<org>_<svc>:* &<org>_<svc>:*` per-workload prefix enforcement).
+- Any host port bindings (`ports:` in Compose files).
 
-### 5.2 Out of scope
+### 5.2 Out of scope & Residual Risks
 
-- Vulnerabilities in upstream container images (`valkey`, `nginx`, `cloudflare/cloudflared`, `postgres`, `mongo`; note nominative compatibility references to **Redis®**). Report these upstream.
-- Vulnerabilities in consumer workload applications (e.g., web applications, internal APIs).
-- Intra-organization lateral movement between applications sharing `stratum_${TENANT_ORG}_internal` when the operator deploys standard `multi-org` instead of `multi-org-dedicated` (governed by Shared Responsibility — see `README.md`).
-- Denial-of-service requiring physical or root access to the host.
+- Vulnerabilities in upstream container images (`valkey`, `nginx`, `cloudflare/cloudflared`; note nominative compatibility references to **Redis®**). Report these upstream.
+- Vulnerabilities in consumer workload applications (web applications, workers, APIs).
+- **Central NPM L7 Blast Radius (ADR-0006):** Inbound web traffic passes through Central NPM (`stratum-core/gateway/`, `NPM_DMZ_IP`) before reaching `nginx-org-boundary`. Compromise of Central NPM exposes L7 HTTP paths traversing active bays (though L4 database engines remain blocked via `deny ${NPM_DMZ_IP};`).
+- **IP-Based Router Authentication without mTLS (ADR-0006):** `nginx-org-boundary` trusts `${NPM_DMZ_IP}` at the IP layer inside `internal: true` `stratum_dmz`; mutual TLS between Central NPM and org routers is planned for a future release.
+- **Intra-Organization Lateral Risk (`delegated` workloads):** Workloads sharing `stratum_${TENANT_ORG}_internal` share an internal bridge; deploy untrusted/high-risk apps under `--profile isolated` (private `<app>_internal` + dedicated engines).
+- Denial-of-service requiring physical or root host access.
 
 ---
 
@@ -88,11 +91,11 @@ Security research conducted in good faith against deployments of `stratum-org` i
 
 ## 7. Security Hardening Controls for Operators
 
-1. **Zero Public Ports:** Containers publish zero ports to `0.0.0.0`, `::`, or physical host interfaces.
-2. **Linux Kernel Network Namespace Isolation:** `stratum_${TENANT_ORG}_ingress` and `stratum_${TENANT_ORG}_internal` both enforce `internal: true` and `enable_ipv6: false`, paired with `stratum_egress` (`enable_icc=false`) and `DOCKER-USER` kernel firewall rules in `stratum-core`.
-3. **Unidirectional Boundary & L4 Controls:** `nginx/nginx.conf.template` restricts HTTP `:80` strictly to `${TENANT_INGRESS_SUBNET}` (loopback only on `/healthz`) and denies `stratum_dmz`/`org_ingress` on `stream {}`.
-4. **Valkey 8.1 ACLs & `read_only: true`:** Non-root execution (`999:1000` on Valkey, `65532:65532` on `cloudflared`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and volatile `tmpfs` (`nosuid,nodev,noexec`).
-5. **Pinned Versioning & Supply Chain Hygiene:** No `:latest` image tags; digests/versions managed via Renovate and verified with Trivy, Gitleaks, and Actionlint. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream license obligations (including MongoDB SSPL v1).
+1. **Zero Public Ports:** Containers publish zero host `ports:` (`0.0.0.0` / `::` prohibited).
+2. **Linux Kernel Network Namespace Isolation:** `stratum_${TENANT_ORG}_ingress` (bay) and `stratum_${TENANT_ORG}_internal` enforce `internal: true` and `enable_ipv6: false` (allocated as `/28` from `10.200.0.0/16`), paired with `stratum_tunnel` (`enable_icc=false`, `DOCKER-USER`).
+3. **Router Listener & Allowlist Isolation:** HTTP `:80` listens solely on `${ROUTER_DMZ_IP}` (`127.0.0.1` for `/healthz`), permitting only `${NPM_DMZ_IP}`, while `stream {}` listens solely on `${ROUTER_ORG_IP}` and denies `${STRATUM_DMZ_SUBNET}`.
+4. **Valkey 8.1 Persistent ACLs (`0600`):** Non-root execution (`999:1000`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `--aclfile /data/users.acl` (`user default off`).
+5. **Pinned Versioning & Supply Chain Hygiene:** No `:latest` tags; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ---
 
@@ -101,7 +104,7 @@ Security research conducted in good faith against deployments of `stratum-org` i
 | Field | Value |
 |---|---|
 | Repository | `stratum-org` |
-| Maintainer | Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group (security@isora.com.co) |
-| Revision | 3.0.0 |
+| Contact | security@isora.com.co (General: contact@isora.com.co) |
+| Revision | 3.1.0 |
 | Status | Production |
 | Classification | Public Security Policy |

@@ -7,30 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.1.0] - 2026-11-22
+
+### Added
+- **Decoupled Tunnel Sub-Project (`tunnel/`):** Isolated `cloudflared` into `tunnel/docker-compose.yml` (`cloudflare/cloudflared:2026.2.0`, UID `65532`, `--metrics 127.0.0.1:0`, `TUNNEL_MANAGEMENT_DIAGNOSTICS=false`), attaching to `stratum_tunnel` and provisioning the organization bay `stratum_${TENANT_ORG}_ingress` (`stratum.role=bay`, `stratum.org=${TENANT_ORG}`, `/28` from `10.200.0.0/16` pool).
+- **Dynamic Router IP Binding:** `nginx-org-boundary` now detects `ROUTER_DMZ_IP` and `ROUTER_ORG_IP` dynamically at boot, writes `/tmp/stratum_http_listen.conf`, restricts HTTP `:80` exclusively to `${ROUTER_DMZ_IP}:80` (`allow ${NPM_DMZ_IP}; deny all;`), and restricts `stream {}` L4 listeners (`:5432`, `:27017`) strictly to `${ROUTER_ORG_IP}`.
+- **Persistent Reloadable Valkey ACLs:** Backed `/data/users.acl` (`0600`) with persistent volume `org_valkey_data`, disabled `default` user, enforced left-to-right `user healthcheck -@all +ping` ordering, and preserved per-app `<org>_<svc>` prefix ACL accounts across restarts.
+
+### Changed
+- **Universal Organization Model:** Unified single-organization and multi-organization hosting under one `stratum-org` stack mediated by Central NPM (`stratum-core/gateway/`).
+- **Documentation & CI:** Updated CI smoke tests (`ROUTER_DMZ_IP` allowlist check, HTTP refusal on `org_internal`, Valkey `-@all +ping` / `NOPERM` verification), `CLAUDE.md`, `.cursorrules`, `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `THIRD-PARTY-NOTICES.md`, and `docs/MANUAL_DE_USO.md`.
+
+### Removed *(BREAKING CHANGE)*
+- **Removed Embedded DB Engines (`B6`):** Removed `postgres`, `mongodb`, and `org_postgres_data`/`org_mongodb_data`/`org_mongodb_config` volumes from `stratum-org/docker-compose.yml`. Organizational relational/document data for `delegated` workloads now resides centrally in Tier 1 `stratum-core/database/`, while dedicated per-app engines live inside workload `--profile isolated` stacks.
+- **Removed Legacy Profiles & Root Tunnel:** Removed `cloudflared`, `org_ingress`, `egress`, `VALKEY_PASSWORD` (`default` user disabled), and retired profiles (`multi-org`, `cache`, `tunnel`, `relational`, `document`, `dedicated-db`).
+
+---
+
 ## [3.0.0] - 2026-11-22
 
 ### Added
-- **Sovereign Ingress Anteroom (`org_ingress`):** Provisioned `stratum_${TENANT_ORG}_ingress` (`internal: true`, `enable_ipv6: false`, `/28` IPAM via `TENANT_INGRESS_SUBNET`) bridging per-org `cloudflared` and `nginx-org-boundary` without a shared NPM blast radius (`CON-01`, Decisión B).
-- **Explicit Compose Profiles:** Enforced explicit `profiles:` across all 5 services (`multi-org`, `cache`, `tunnel`, `relational`, `document`, `dedicated-db`) so no scenario service boots unprofiled.
-- **Third-Party License Governance:** Added [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) aligned with `stratum-core` (including high-risk SSPL v1 commercial notice for `mongo:8.0`, BSD-3-Clause for `valkey/valkey:8.1-alpine`, and nominative Redis® trademark notice).
-- **CI/CD & Supply Chain Tooling:** Added `renovate.json`, `.gitattributes` LF rule for `*.template`, and enhanced `.github/workflows/ci.yml` with `actionlint`, `gitleaks`, `trivy`, template `nginx -t` validation, and live isolated smoke tests for Valkey 8.1 ACLs and `CON-01` `403`/`404` HTTP barrier enforcement.
-- **Operational & Governance Docs:** Documented mandatory queue-draining warning prior to migrating from Redis to Valkey, Shared Responsibility disclaimer for intra-org `org_internal` traffic, Zero Public Ports policy, and Linux kernel network namespace + `DOCKER-USER` isolation.
-
-### Changed
-- **Cache Migration from Redis to Valkey 8.1 (`valkey`):** Replaced `redis:latest` with `valkey/valkey:8.1-alpine` (BSD-3-Clause, ADR-0005), non-root `user: "999:1000"` (`valkey`), POSIX entrypoint writing `/tmp/users.acl` (`chmod 600`, `umask 077`) disabling administrative commands (`ACL`, `CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`, `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `REPLICAOF`, `SLAVEOF`), `REDISCLI_AUTH` healthcheck, and `org_internal` aliases (`valkey`, `cache`, `valkey-bus`, nominative `redis`).
-- **Sovereign Tunnel Refactor:** Moved `cloudflared` from legacy `gateway_internal` (`--token` CLI arg) to `egress` + `org_ingress` using `TUNNEL_TOKEN` env var (`cloudflare/cloudflared:2026.2.0`, `user: "65532:65532"`).
-- **Templated Boundary Config:** Replaced `nginx/nginx.conf` with `nginx/nginx.conf.template` rendered via `envsubst` to `/tmp/nginx.conf`.
-- **Pinned Image Versions:** Replaced all `:latest` tags across `docker-compose.yml` and `.env.example` (`2026.2.0`, `1.28-alpine`, `8.1-alpine`, `16-alpine`, `8.0`) and removed legacy `all` profile.
-- **Database Hardening:** Added `password_encryption=scram-sha-256` and `POSTGRES_INITDB_ARGS` SCRAM enforcement on PostgreSQL 16; switched MongoDB 8.0 healthcheck auth to `process.env` and standardized `MONGO_ROOT_USERNAME`.
-
-### Fixed
-- Fixed YAML syntax error at `.github/workflows/ci.yml:111` reported by `actionlint`.
-- Fixed Nginx phase ordering (`try_files` precontent phase) so `allow ${TENANT_INGRESS_SUBNET}; deny all;` and loopback `/healthz` return `403 Forbidden` to unauthorized networks instead of bypassing via rewrite-phase `return`.
-- Replaced deprecated `X-XSS-Protection: 1; mode=block` with `0` and aligned `client_max_body_size 250M` documentation.
-- Fixed outdated `docker compose exec` service references, `ORGANIZATION_SUBNET` typo, and capabilities list across `README.md`, `docs/MANUAL_DE_USO.md`, `CLAUDE.md`, and `.cursorrules`.
-
-### Security
-- Enforced `allow ${TENANT_INGRESS_SUBNET}; deny all;` in Nginx HTTP (`http {}` and default `server`) and `deny ${STRATUM_DMZ_SUBNET}; deny ${TENANT_INGRESS_SUBNET}; allow all;` in Nginx `stream {}`.
+- **Sovereign Ingress Anteroom (`org_ingress`):** Provisioned `stratum_${TENANT_ORG}_ingress` (`internal: true`, `enable_ipv6: false`) bridging per-org `cloudflared` and `nginx-org-boundary`.
+- **Explicit Compose Profiles & Third-Party Notices:** Added profile gating and `THIRD-PARTY-NOTICES.md` (including SSPL v1 notice for `mongo:8.0`).
+- **Cache Migration from Redis to Valkey 8.1:** Adopted `valkey/valkey:8.1-alpine` (BSD-3-Clause, ADR-0005) running as `999:1000`.
 
 ---
 
@@ -38,11 +37,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Dual-homed Layer 7 Boundary Router configuration (`stratum-org-<org>-nginx`) bridging DMZ and tenant internal networks.
-- Declarative route loading via `nginx/conf.d/*.conf` supporting dynamic reload with zero downtime.
-- Outbound Cloudflare Zero Trust Tunnel orchestrator configuration.
 - Apache-2.0 licensing.
-
-### Security
-- Enforced `read_only: true` on container root filesystems.
-- Hardened volatile runtime state using `tmpfs` mounts with `nosuid,nodev,noexec` per CIS benchmarks.
-- Enforced `no-new-privileges: true` and least-privilege capability dropping.
