@@ -138,12 +138,12 @@ Route configuration and Valkey ACL user lifecycle (`<org>_<svc>`) are managed at
 
 ## 7. Author & Ownership
 
-**Stratum Organization Island Tier** was designed, architected, and documented by **Sandra Gabriela Puerto Torres (SGPT)** and is the intellectual property of the author and her associated brands (including **Isora Cloud Group**).
+**Stratum Organization Island Tier** was architected and designed by **Sandra Gabriela Puerto Torres (SGPT)** (not the code creator), and is distributed under her associated brand **Isora Cloud Group** solely under the **Apache-2.0** license.
 
 * **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group
-* **AI Engineering & Implementation:**
-  * **Google Antigravity AI:** Lead agentic pair programming, Valkey 8.1 ACL migration, universal `stratum-org` redesign & CI hardening.
-  * **DeepSeek:** Initial v1 foundational synthesis.
+* **Code Generation & AI Engineering:**
+  * **Google Antigravity AI:** Source code generation, lead agentic pair programming, Valkey 8.1 ACL migration, universal `stratum-org` redesign & CI hardening.
+  * **DeepSeek:** Code generation and initial v1 foundational synthesis.
 * **Websites:** [https://stratum.isora.com.co](https://stratum.isora.com.co) · [https://sandrapuerto.com](https://sandrapuerto.com)
 * **Contacts:** [contact@isora.com.co](mailto:contact@isora.com.co) · [security@isora.com.co](mailto:security@isora.com.co) · [legal@isora.com.co](mailto:legal@isora.com.co)
 
