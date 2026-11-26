@@ -38,7 +38,7 @@ docker run --rm -e NPM_DMZ_IP=10.201.0.10 -e STRATUM_DMZ_SUBNET=10.201.0.0/26 -e
 ```
 
 ## Attribution & Legal
-- **Author & Copyright:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group
-- **AI Engineering:** Google Antigravity AI · DeepSeek
+- **Architect, Designer & Project Owner:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group *(architect and designer; not the code creator)*
+- **Code Generation & AI Engineering:** Google Antigravity AI · DeepSeek *(initial v1 code generation)*
 - **License:** Apache License, Version 2.0 (Apache-2.0) — see `THIRD-PARTY-NOTICES.md`
 - **Version:** 3.1.0

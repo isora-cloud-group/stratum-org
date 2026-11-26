@@ -8,7 +8,7 @@
 > 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)** · 📜 **[Third-Party Notices (SSPL / Licenses)](THIRD-PARTY-NOTICES.md)**
 
 [![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Org%20v3.1-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#1-overview)
-[![Author](https://img.shields.io/badge/Copyright%20%26%20Architect-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://sandrapuerto.com)
+[![Architect & Designer](https://img.shields.io/badge/Architect%20%26%20Designer-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
 [![Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://stratum.isora.com.co)
 [![Boundary](https://img.shields.io/badge/Boundary-Nginx%201.28%20L7%2FL4-0284c7?style=for-the-badge&logo=nginx&logoColor=white)](nginx/nginx.conf.template)
 [![Cache](https://img.shields.io/badge/Cache-Valkey%208.1%20ACL%20(BSD--3)-dc2626?style=for-the-badge&logo=linux&logoColor=white)](#3-architecture)
@@ -136,7 +136,7 @@ Route configuration and Valkey ACL user lifecycle (`<org>_<svc>`) are managed at
 
 ---
 
-## 7. Author & Ownership
+## 7. Architecture, Design & Ownership
 
 **Stratum Organization Island Tier** was architected and designed by **Sandra Gabriela Puerto Torres (SGPT)** (not the code creator), and is distributed under her associated brand **Isora Cloud Group** solely under the **Apache-2.0** license.
 
