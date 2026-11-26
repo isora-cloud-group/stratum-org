@@ -42,6 +42,8 @@ Include the following information in the report:
 
 ## 3. Response Timeline
 
+*(Voluntary, non-binding targets only — community open-source project with no commercial SLA)*
+
 | Stage | Target |
 |---|---|
 | Acknowledgment of receipt | Within 48 hours |

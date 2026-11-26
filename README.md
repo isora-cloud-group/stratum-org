@@ -9,7 +9,7 @@
 
 [![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Org%20v3.1-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#1-overview)
 [![Architect & Designer](https://img.shields.io/badge/Architect%20%26%20Designer-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
-[![Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://stratum.isora.com.co)
+[![Umbrella Organization](https://img.shields.io/badge/Umbrella%20Org-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://stratum.isora.com.co)
 [![Boundary](https://img.shields.io/badge/Boundary-Nginx%201.28%20L7%2FL4-0284c7?style=for-the-badge&logo=nginx&logoColor=white)](nginx/nginx.conf.template)
 [![Cache](https://img.shields.io/badge/Cache-Valkey%208.1%20ACL%20(BSD--3)-dc2626?style=for-the-badge&logo=linux&logoColor=white)](#3-architecture)
 [![Security](https://img.shields.io/badge/Security-Zero%20Public%20Ports%20%7C%20Linux%20Namespaces-emerald?style=for-the-badge)](SECURITY.md)
